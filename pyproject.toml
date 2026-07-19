@@ -1,0 +1,14 @@
+[project]
+name = "biodiv"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "geopandas>=1.1.4",
+    "ipython>=9.15.0",
+    "pyproj>=3.7.2",
+    "rasterio>=1.5.0",
+    "requests>=2.34.2",
+    "shapely>=2.1.2",
+]
