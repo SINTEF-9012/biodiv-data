@@ -38,7 +38,7 @@ wheels = [
 ]
 
 [[package]]
-name = "biodiv"
+name = "biodiv-data"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
