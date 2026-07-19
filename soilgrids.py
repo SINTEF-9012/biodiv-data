@@ -13,13 +13,13 @@ Requirements:
 
 Usage examples:
     # Default: mean topsoil pH (0-5 cm)
-    python soilgrids_trondelag.py
+    uv run soilgrids_trondelag.py
 
     # Several variables/depths at once
-    python soilgrids_trondelag.py --variable phh2o clay soc --depth 0-5cm 5-15cm --stat mean
+    uv run soilgrids_trondelag.py --variable phh2o clay soc --depth 0-5cm 5-15cm --stat mean
 
     # Keep the native SoilGrids CRS (Homolosine) instead of reprojecting to UTM 33N
-    python soilgrids_trondelag.py --no-reproject
+    uv run soilgrids_trondelag.py --no-reproject
 
 SoilGrids variable codes (see https://www.isric.org/explore/soilgrids/faq-soilgrids):
     bdod   bulk density
