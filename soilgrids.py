@@ -48,6 +48,7 @@ import geopandas as gpd
 import rasterio
 from rasterio.mask import mask
 from rasterio.warp import calculate_default_transform, reproject, Resampling
+from shapely.geometry import mapping
 
 # GDAL tuning for faster/more reliable remote COG/VRT reads over /vsicurl/.
 os.environ.setdefault("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
@@ -117,7 +118,7 @@ def clip_soilgrids_layer(
     with rasterio.open(src_path) as src:
         # Reproject boundary into the raster's native CRS (Homolosine) for the mask.
         boundary_native = boundary_wgs84.to_crs(src.crs)
-        geoms = [json.loads(boundary_native.to_json())["features"][0]["geometry"]]
+        geoms = [mapping(boundary_native.geometry.iloc[0])]
 
         print("Reading + clipping (windowed read over the network)...")
         clipped, clipped_transform = mask(src, geoms, crop=True, all_touched=True)
