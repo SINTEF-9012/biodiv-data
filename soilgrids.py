@@ -42,6 +42,8 @@ import argparse
 import os
 import sys
 import json
+import traceback
+import time
 
 import requests
 import geopandas as gpd
@@ -57,6 +59,13 @@ os.environ.setdefault("VSI_CACHE", "TRUE")
 os.environ.setdefault("VSI_CACHE_SIZE", "200000000")  # ~200MB
 os.environ.setdefault("GDAL_HTTP_MULTIPLEX", "YES")
 os.environ.setdefault("GDAL_HTTP_VERSION", "2")
+# Retry transient network failures (timeouts, dropped connections, server hiccups)
+# instead of failing on the first blip - reads over /vsicurl/ can involve hundreds
+# of range requests for a county-sized clip.
+os.environ.setdefault("GDAL_HTTP_MAX_RETRY", "5")
+os.environ.setdefault("GDAL_HTTP_RETRY_DELAY", "2")
+os.environ.setdefault("GDAL_HTTP_TIMEOUT", "60")
+os.environ.setdefault("CPL_CURL_VERBOSE", "NO")  # set to "YES" for very detailed curl debug output
 
 SOILGRIDS_BASE = "https://files.isric.org/soilgrids/latest/data"
 # SoilGrids' native CRS: Interrupted Goode Homolosine
@@ -121,7 +130,18 @@ def clip_soilgrids_layer(
         geoms = [mapping(boundary_native.geometry.iloc[0])]
 
         print("Reading + clipping (windowed read over the network)...")
-        clipped, clipped_transform = mask(src, geoms, crop=True, all_touched=True)
+        last_exc = None
+        for attempt in range(1, 4):
+            try:
+                clipped, clipped_transform = mask(src, geoms, crop=True, all_touched=True)
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                print(f"  Read attempt {attempt}/3 failed ({exc}); retrying...", file=sys.stderr)
+                time.sleep(3 * attempt)
+        if last_exc is not None:
+            raise last_exc
         clipped_meta = src.meta.copy()
         clipped_meta.update(
             {
@@ -204,8 +224,9 @@ def main():
                     reproject_to_utm=not args.no_reproject,
                 )
                 outputs.append(out_path)
-            except Exception as exc:
-                print(f"FAILED for {variable} {depth} {args.stat}: {exc}", file=sys.stderr)
+            except Exception:
+                print(f"FAILED for {variable} {depth} {args.stat}:", file=sys.stderr)
+                traceback.print_exc()
 
     print("\nDone. Files written:")
     for p in outputs:
