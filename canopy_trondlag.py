@@ -7,12 +7,6 @@ The ETH canopy height product (Lang et al. 2023, Nature Ecology & Evolution;
 https://langnico.github.io/globalcanopyheight/) is published as a mosaic of
 Cloud-Optimized GeoTIFFs, described by a .vrt file hosted on ETH's libdrive.
 
-NOTE: the link you get from the "download" UI on libdrive often resolves to the
-.vrt.ovr overview sidecar rather than the .vrt mosaic descriptor itself. GDAL
-needs the .vrt (which lists the individual COG tile paths/URLs) — the .ovr on
-its own isn't openable as a dataset. This script targets the .vrt by name and
-falls back to the URL you supplied if that fails.
-
 As with the SoilGrids script, we open the remote VRT via GDAL's /vsicurl/
 virtual filesystem and do a windowed read + mask, so only the tiles that
 actually intersect Trøndelag get pulled over the wire.
@@ -31,13 +25,7 @@ from rasterio.warp import Resampling, calculate_default_transform, reproject
 # ETH GlobalCanopyHeight libdrive share
 LIBDRIVE_SHARE = "https://libdrive.ethz.ch/index.php/s/cO8or7iOe5dT2Rt/download"
 VRT_FILENAME = "ETH_GlobalCanopyHeight_10m_2020_mosaic_Map.vrt"
-
-# Candidate remote paths to try, in order, via GDAL's /vsicurl/ driver
-CANDIDATE_URLS = [
-    f"{LIBDRIVE_SHARE}?path=%2F&files={VRT_FILENAME}",
-    # fallback: the .ovr link you supplied, in case GDAL can still resolve it
-    f"{LIBDRIVE_SHARE}?path=%2F&files={VRT_FILENAME}.ovr",
-]
+VRT_URL = f"{LIBDRIVE_SHARE}?path=%2F&files={VRT_FILENAME}"
 
 OUTPUT_CRS = "EPSG:25833"  # ETRS89 / UTM zone 33N — Norway standard
 OUTPUT_DIR = "soilgrids_trondelag_output"
@@ -72,10 +60,12 @@ def get_trondelag_boundary() -> gpd.GeoDataFrame:
 
 
 def open_remote_vrt():
-    """Try each candidate URL via /vsicurl/ until one opens successfully."""
-    last_err = None
-    for url in CANDIDATE_URLS:
-        vsi_path = f"/vsicurl/{url}"
+    """Open the canopy height mosaic VRT via /vsicurl/.
+    Must be called inside an active `with rasterio.Env(**GDAL_HTTP_ENV):` block."""
+    src = rasterio.open(f"/vsicurl/{VRT_URL}")
+    print(f"Opened remote raster: {VRT_URL}")
+    print(f"  CRS: {src.crs}, size: {src.width}x{src.height}, dtype: {src.dtypes[0]}")
+    return src
         try:
             src = rasterio.open(vsi_path)
             print(f"Opened remote raster: {url}")
