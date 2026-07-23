@@ -14,6 +14,7 @@ actually intersect Trøndelag get pulled over the wire.
 
 import io
 import os
+import time
 
 import geopandas as gpd
 import numpy as np
@@ -21,6 +22,22 @@ import rasterio
 import requests
 from rasterio.mask import mask
 from rasterio.warp import Resampling, calculate_default_transform, reproject
+
+# libdrive (Nextcloud share links) rate-limits aggressively — a windowed read
+# over Trøndelag touches ~15-20 underlying COG tiles, each needing several
+# range requests, which easily trips 429s. These GDAL settings make it retry
+# with backoff and avoid bursting requests, rather than failing immediately.
+GDAL_HTTP_ENV = {
+    "GDAL_HTTP_MAX_RETRY": "15",
+    "GDAL_HTTP_RETRY_DELAY": "5",  # seconds; GDAL backs this off exponentially per retry
+    "GDAL_HTTP_MULTIPLEX": "NO",  # serialize requests instead of bursting them
+    "GDAL_HTTP_TIMEOUT": "120",
+    "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+    # "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif,.vrt",
+    "VSI_CACHE": "TRUE",
+    "VSI_CACHE_SIZE": "536870912",  # 512MB
+    "CPL_VSIL_CURL_CHUNK_SIZE": "1048576",  # 1MB range-request chunks -> fewer, bigger requests per tile
+}
 
 # ETH GlobalCanopyHeight libdrive share
 LIBDRIVE_SHARE = "https://libdrive.ethz.ch/index.php/s/cO8or7iOe5dT2Rt/download"
@@ -66,21 +83,24 @@ def open_remote_vrt():
     print(f"Opened remote raster: {VRT_URL}")
     print(f"  CRS: {src.crs}, size: {src.width}x{src.height}, dtype: {src.dtypes[0]}")
     return src
+
+
+def read_with_retry(read_fn, max_attempts=6, base_delay=20):
+    """Call read_fn() and retry with growing backoff on transient HTTP errors
+    (e.g. 429 from a rate-limited share link). GDAL's own retry logic doesn't
+    always wait long enough for a Nextcloud-style throttle window to clear."""
+    for attempt in range(1, max_attempts + 1):
         try:
-            src = rasterio.open(vsi_path)
-            print(f"Opened remote raster: {url}")
+            return read_fn()
+        except rasterio.errors.RasterioIOError as e:
+            if attempt == max_attempts:
+                raise
+            delay = base_delay * attempt
             print(
-                f"  CRS: {src.crs}, size: {src.width}x{src.height}, dtype: {src.dtypes[0]}"
+                f"Read failed ({e}); attempt {attempt}/{max_attempts}, "
+                f"retrying in {delay}s..."
             )
-            return src
-        except Exception as e:  # noqa: BLE001
-            print(f"Could not open {url} ({e}); trying next candidate...")
-            last_err = e
-    raise RuntimeError(
-        "Could not open the canopy height VRT from any candidate URL. "
-        "You may need to grab the exact .vrt filename from the libdrive "
-        "share listing (browse the share link in a browser to confirm it)."
-    ) from last_err
+            time.sleep(delay)
 
 
 def clip_and_reproject(src, boundary_wgs84: gpd.GeoDataFrame, out_path: str) -> str:
@@ -90,8 +110,8 @@ def clip_and_reproject(src, boundary_wgs84: gpd.GeoDataFrame, out_path: str) -> 
     boundary_native = boundary_wgs84.to_crs(src.crs)
     geoms = [boundary_native.geometry.iloc[0].__geo_interface__]
 
-    clipped, clipped_transform = mask(
-        src, geoms, crop=True, filled=True, nodata=src.nodata
+    clipped, clipped_transform = read_with_retry(
+        lambda: mask(src, geoms, crop=True, filled=True, nodata=src.nodata)
     )
     clipped_meta = src.meta.copy()
     clipped_meta.update(
@@ -146,12 +166,12 @@ def main():
     boundary = get_trondelag_boundary()
 
     print("Opening remote canopy height mosaic (windowed read only)...")
-    src = open_remote_vrt()
-
     out_path = os.path.join(OUTPUT_DIR, "canopy_height_trondelag_10m.tif")
-    print(f"Clipping to Trøndelag and reprojecting to {OUTPUT_CRS}...")
-    result_path = clip_and_reproject(src, boundary, out_path)
-    src.close()
+    with rasterio.Env(**GDAL_HTTP_ENV):
+        src = open_remote_vrt()
+        print(f"Clipping to Trøndelag and reprojecting to {OUTPUT_CRS}...")
+        result_path = clip_and_reproject(src, boundary, out_path)
+        src.close()
 
     print("\nDone. File written:")
     print(f"  {result_path}")
