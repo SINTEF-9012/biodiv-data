@@ -32,6 +32,24 @@ This generates the following files (in `soilgrids_trondelag_output`)
 | `silt_0-5cm_mean_trondelag_utm33n.tif` | Silt | g/kg | 0-5cm |
 | `soc_0-5cm_mean_trondelag_utm33n.tif` | Soil Organic Carbon | dg/kg | 0-5cm |
 
+## ETH Canopy Height
+
+First, download tiles containing Trøndelag
+
+```sh
+$ ./canopy_trondelag_download_tiles.sh
+```
+
+Then clip to Trøndelag boundary
+
+```sh
+$ uv run canopy_trondelag_local.py
+```
+
+This generates the file `canopy_trondelag_output/canopy_height_trondelag_10m.tif`
+
+You can also use `canopy_trondelag.py` which runs on the (remotely) hosted global raster, but it's very slow to avoid being rate limited.
+
 ## Contact
 
 - Volker Hoffmann (volker.hoffmann@sintef.no)
