@@ -8,3 +8,7 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Data
+canopy_tiles/
+*_output/
