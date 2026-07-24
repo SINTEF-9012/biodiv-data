@@ -9,7 +9,7 @@ via GDAL's /vsicurl/ virtual file system and does a windowed read + mask, so onl
 tiles covering Trøndelag are actually transferred.
 
 Requirements:
-    pip install rasterio geopandas shapely requests pyproj
+    uv add rasterio geopandas shapely requests pyproj
 
 Usage examples:
     # Default: mean topsoil pH (0-5 cm)
@@ -21,7 +21,7 @@ Usage examples:
     # Keep the native SoilGrids CRS (Homolosine) instead of reprojecting to UTM 33N
     uv run soilgrids_trondelag.py --no-reproject
 
-SoilGrids variable codes (see https://www.isric.org/explore/soilgrids/faq-soilgrids):
+SoilGrids variable codes (see https://docs.isric.org/globaldata/soilgrids/SoilGrids_faqs_01.html#sec-faq2):
     bdod   bulk density
     cec    cation exchange capacity
     cfvo   coarse fragments volume
