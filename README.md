@@ -1,5 +1,10 @@
 # Some Biodiversity Covariates
 
+## Overview
+
+- SoilGrids ([Website](https://isric.org/explore/soilgrids), [Viewer](https://soilgrids.org), [Paper 1](https://doi.org/10.5194/soil-7-217-2021), [Paper 2](https://doi.org/10.1016/j.iswcr.2022.08.001), [Paper 3](https://doi.org/10.5194/essd-2024-14), [Data](https://files.isric.org/soilgrids/latest/data/), [Data Help](https://docs.isric.org/globaldata/soilgrids/))
+- ETH Canopy Height ([Website](https://langnico.github.io/globalcanopyheight/), [Viewer](https://nlang.users.earthengine.app/view/global-canopy-height-2020), [Paper](https://www.nature.com/articles/s41559-023-02206-6), [Data Help](https://www.research-collection.ethz.ch/entities/researchdata/2ecca65c-bc7b-4e72-9b62-534d606a062e), [Data](https://libdrive.ethz.ch/index.php/s/cO8or7iOe5dT2Rt))
+
 ## Prerequisites
 
 0. Install `uv` from https://docs.astral.sh/uv/.
@@ -31,6 +36,8 @@ This generates the following files (in `soilgrids_trondelag_output`)
 | `sand_0-5cm_mean_trondelag_utm33n.tif` | Sand| g/kg | 0-5cm |
 | `silt_0-5cm_mean_trondelag_utm33n.tif` | Silt | g/kg | 0-5cm |
 | `soc_0-5cm_mean_trondelag_utm33n.tif` | Soil Organic Carbon | dg/kg | 0-5cm |
+
+See also https://docs.isric.org/globaldata/soilgrids/SoilGrids_faqs_01.html#sec-faq2.
 
 ## ETH Canopy Height
 
