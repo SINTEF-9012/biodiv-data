@@ -39,17 +39,17 @@ Stats:  mean, uncertainty (Q0.05/Q0.5/Q0.95 also exist for some products)
 """
 
 import argparse
+import json
 import os
 import sys
-import json
-import traceback
 import time
+import traceback
 
-import requests
 import geopandas as gpd
 import rasterio
+import requests
 from rasterio.mask import mask
-from rasterio.warp import calculate_default_transform, reproject, Resampling
+from rasterio.warp import Resampling, calculate_default_transform, reproject
 from shapely.geometry import mapping
 
 # GDAL tuning for faster/more reliable remote COG/VRT reads over /vsicurl/.
@@ -65,7 +65,9 @@ os.environ.setdefault("GDAL_HTTP_VERSION", "2")
 os.environ.setdefault("GDAL_HTTP_MAX_RETRY", "5")
 os.environ.setdefault("GDAL_HTTP_RETRY_DELAY", "2")
 os.environ.setdefault("GDAL_HTTP_TIMEOUT", "60")
-os.environ.setdefault("CPL_CURL_VERBOSE", "NO")  # set to "YES" for very detailed curl debug output
+os.environ.setdefault(
+    "CPL_CURL_VERBOSE", "NO"
+)  # set to "YES" for very detailed curl debug output
 
 SOILGRIDS_BASE = "https://files.isric.org/soilgrids/latest/data"
 # SoilGrids' native CRS: Interrupted Goode Homolosine
@@ -100,7 +102,9 @@ def get_trondelag_boundary() -> gpd.GeoDataFrame:
             f"Could not find a name column in boundary file. Columns: {list(gdf.columns)}"
         )
 
-    trondelag = gdf[gdf[name_col].str.contains("Trøndelag", case=False, na=False)].copy()
+    trondelag = gdf[
+        gdf[name_col].str.contains("Trøndelag", case=False, na=False)
+    ].copy()
     if trondelag.empty:
         raise RuntimeError("No feature matching 'Trøndelag' found in boundary source.")
 
@@ -133,12 +137,17 @@ def clip_soilgrids_layer(
         last_exc = None
         for attempt in range(1, 4):
             try:
-                clipped, clipped_transform = mask(src, geoms, crop=True, all_touched=True)
+                clipped, clipped_transform = mask(
+                    src, geoms, crop=True, all_touched=True
+                )
                 last_exc = None
                 break
             except Exception as exc:
                 last_exc = exc
-                print(f"  Read attempt {attempt}/3 failed ({exc}); retrying...", file=sys.stderr)
+                print(
+                    f"  Read attempt {attempt}/3 failed ({exc}); retrying...",
+                    file=sys.stderr,
+                )
                 time.sleep(3 * attempt)
         if last_exc is not None:
             raise last_exc
@@ -167,9 +176,11 @@ def clip_soilgrids_layer(
     # Reproject clipped array to EPSG:25833 (ETRS89 / UTM zone 33N), standard for Norway.
     dst_crs = "EPSG:25833"
     transform, width, height = calculate_default_transform(
-        src_crs, dst_crs, clipped.shape[2], clipped.shape[1], *_bounds_from_transform(
-            clipped_transform, clipped.shape[2], clipped.shape[1]
-        )
+        src_crs,
+        dst_crs,
+        clipped.shape[2],
+        clipped.shape[1],
+        *_bounds_from_transform(clipped_transform, clipped.shape[2], clipped.shape[1]),
     )
     dst_meta = clipped_meta.copy()
     dst_meta.update(
@@ -199,13 +210,28 @@ def _bounds_from_transform(transform, width, height):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--variable", nargs="+", default=["phh2o"], help="One or more SoilGrids variable codes")
-    parser.add_argument("--depth", nargs="+", default=["0-5cm"], help="One or more depth intervals")
-    parser.add_argument("--stat", default="mean", help="Statistic: mean, uncertainty, etc.")
-    parser.add_argument("--out-dir", default="soilgrids_trondelag_output", help="Output directory")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument(
-        "--no-reproject", action="store_true", help="Keep native Homolosine CRS instead of reprojecting to UTM 33N"
+        "--variable",
+        nargs="+",
+        default=["phh2o"],
+        help="One or more SoilGrids variable codes",
+    )
+    parser.add_argument(
+        "--depth", nargs="+", default=["0-5cm"], help="One or more depth intervals"
+    )
+    parser.add_argument(
+        "--stat", default="mean", help="Statistic: mean, uncertainty, etc."
+    )
+    parser.add_argument(
+        "--out-dir", default="soilgrids_trondelag_output", help="Output directory"
+    )
+    parser.add_argument(
+        "--no-reproject",
+        action="store_true",
+        help="Keep native Homolosine CRS instead of reprojecting to UTM 33N",
     )
     args = parser.parse_args()
 
@@ -235,4 +261,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
