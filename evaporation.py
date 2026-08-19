@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """
-Stack yearly ESA CCI Evaporative Stress (S) NetCDF files, average over time,
-and clip to Trøndelag fylke (Norway).
+Stack yearly ESA CCI Land Evaporation NetCDF files for one variable, average
+over time, and clip to Trøndelag fylke (Norway).
 
 Expects files like:
     S_1982_ESA_CCI_E_v0.2_YR.nc
     S_1983_ESA_CCI_E_v0.2_YR.nc
     ...
-each with a single-timestep 'S' variable on a global 0.1-degree lat/lon grid
-(1800 x 3600), as produced by the CCI Land Evaporation Consortium product.
+each with a single-timestep variable (named after the file prefix -- 'S' for
+evaporative stress, 'E' for actual evaporation, 'H' for heat flux, etc.) on a
+global 0.1-degree lat/lon grid (1800 x 3600), as produced by the CCI Land
+Evaporation Consortium product.
 
 Usage:
-    uv run evaporation.py /path/to/nc/folder
-    uv run evaporation.py /path/to/nc/folder -o output.tif --pattern "S_*.nc"
+    uv run evaporation.py /path/to/nc/folder --var S
+    uv run evaporation.py /path/to/nc/folder --var SMrz -o output.tif
 """
 
 import argparse
@@ -25,10 +27,6 @@ import numpy as np
 import requests
 import rioxarray  # noqa: F401 -- registers the .rio accessor on xarray objects
 import xarray as xr
-
-DEFAULT_OUTPUT = "S_trondelag_mean.tif"
-DEFAULT_PATTERN = "S_*_ESA_CCI_E_v0.2_YR.nc"
-DATA_VAR = "S"
 
 
 def get_trondelag_boundary() -> gpd.GeoDataFrame:
@@ -66,7 +64,7 @@ def find_files(folder: str, pattern: str) -> list[str]:
     return files
 
 
-def stack_and_average(files: list[str]) -> xr.DataArray:
+def stack_and_average(files: list[str], data_var: str) -> xr.DataArray:
     """a) glob is done by the caller; b) stack all files along time;
     c) average over time. combine='by_coords' correctly handles each file
     having its own 'days since <year-1>-12-31' reference date -- xarray
@@ -75,7 +73,13 @@ def stack_and_average(files: list[str]) -> xr.DataArray:
     ds = xr.open_mfdataset(files, combine="by_coords")
     print(f"Stacked {ds.sizes['time']} timesteps: {[str(t) for t in ds.time.values]}")
 
-    mean_da = ds[DATA_VAR].mean(dim="time", skipna=True)
+    if data_var not in ds.data_vars:
+        raise RuntimeError(
+            f"Variable {data_var!r} not found in dataset. "
+            f"Available variables: {list(ds.data_vars)}"
+        )
+
+    mean_da = ds[data_var].mean(dim="time", skipna=True)
     return mean_da
 
 
@@ -96,36 +100,44 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", help="Folder containing the yearly NetCDF files")
     parser.add_argument(
+        "--var",
+        required=True,
+        help="Data variable / file prefix, e.g. S, E, Eb, H, SMrz",
+    )
+    parser.add_argument(
         "-o",
         "--output",
-        default=DEFAULT_OUTPUT,
-        help=f"Output GeoTIFF path (default: {DEFAULT_OUTPUT})",
+        default=None,
+        help="Output GeoTIFF path (default: <var>_trondelag_mean.tif)",
     )
     parser.add_argument(
         "--pattern",
-        default=DEFAULT_PATTERN,
-        help=f"Glob pattern for input files (default: {DEFAULT_PATTERN!r})",
+        default=None,
+        help="Glob pattern for input files (default: '<var>_*_ESA_CCI_E_v0.2_YR.nc')",
     )
     args = parser.parse_args()
 
-    print(f"Globbing {args.pattern!r} in {args.folder!r}...")
-    files = find_files(args.folder, args.pattern)
+    pattern = args.pattern or f"{args.var}_*_ESA_CCI_E_v0.2_YR.nc"
+    output = args.output or f"{args.var}_trondelag_mean.tif"
+
+    print(f"Globbing {pattern!r} in {args.folder!r}...")
+    files = find_files(args.folder, pattern)
     print(f"Found {len(files)} file(s).")
 
     print("Fetching Trøndelag boundary...")
     boundary = get_trondelag_boundary()
 
     print("Stacking and averaging over time...")
-    mean_da = stack_and_average(files)
+    mean_da = stack_and_average(files, args.var)
 
     print("Clipping to Trøndelag...")
     clipped = clip_to_trondelag(mean_da, boundary)
 
-    print(f"Writing {args.output}...")
-    clipped.rio.to_raster(args.output, compress="deflate")
+    print(f"Writing {output}...")
+    clipped.rio.to_raster(output, compress="deflate")
 
     print("\nDone. File written:")
-    print(f"  {args.output}")
+    print(f"  {output}")
     print(
         f"  shape: {clipped.shape}, "
         f"value range: {float(clipped.min()):.4f} to {float(clipped.max()):.4f}"
