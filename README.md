@@ -8,6 +8,7 @@ For now (testing phase), soil properties and canopy height for Trøndelag region
 
 - SoilGrids ([Website](https://isric.org/explore/soilgrids), [Viewer](https://soilgrids.org), [Paper 1](https://doi.org/10.5194/soil-7-217-2021), [Paper 2](https://doi.org/10.1016/j.iswcr.2022.08.001), [Paper 3](https://doi.org/10.5194/essd-2024-14), [Data Help](https://docs.isric.org/globaldata/soilgrids/), [Data](https://files.isric.org/soilgrids/latest/data/))
 - ETH Canopy Height ([Website](https://langnico.github.io/globalcanopyheight/), [Viewer](https://nlang.users.earthengine.app/view/global-canopy-height-2020), [Paper](https://www.nature.com/articles/s41559-023-02206-6), [Data Help](https://www.research-collection.ethz.ch/entities/researchdata/2ecca65c-bc7b-4e72-9b62-534d606a062e), [Data](https://libdrive.ethz.ch/index.php/s/cO8or7iOe5dT2Rt))
+- CCI Land Evaporation ([Website](https://climate.esa.int/en/projects/Land-Evaporation/))
 
 ## Prerequisites
 
@@ -60,6 +61,75 @@ $ uv run canopy_trondelag_local.py
 This generates the file `canopy_trondelag_output/canopy_height_trondelag_10m.tif`
 
 You can also use `canopy_trondelag.py` which runs on the (remotely) hosted global raster, but it's very slow to avoid being rate limited.
+
+## CCI Land Evaporation
+
+This is a pre-production dataset and not publicly available yet. We will update the scripts once it is.
+
+First, download files from the FTP server into the following directory structure
+
+```sh
+$ tree -L 3 data
+data
+└── cci-evaporation
+    └── yearly
+        ├── E
+        ├── Eb
+        ├── Ec
+        ├── Ei
+        ├── Ep
+        ├── Es
+        ├── Et
+        ├── Ew
+        ├── H
+        ├── S
+        ├── SMrz
+        └── SMs
+```
+
+Then, from the root of this repository, run
+
+```sh
+$ ./evaporation.sh
+```
+
+This will produce the following structure
+
+```sh
+$ tree -L 3 output/cci-evaporation
+output/cci-evaporation
+└── trondelag
+    ├── E_trondelag_mean.tif
+    ├── Eb_trondelag_mean.tif
+    ├── Ec_trondelag_mean.tif
+    ├── Ei_trondelag_mean.tif
+    ├── Ep_trondelag_mean.tif
+    ├── Es_trondelag_mean.tif
+    ├── Et_trondelag_mean.tif
+    ├── Ew_trondelag_mean.tif
+    ├── H_trondelag_mean.tif
+    ├── S_trondelag_mean.tif
+    ├── SMrz_trondelag_mean.tif
+    └── SMs_trondelag_mean.tif
+```
+
+Where files contain the following variables
+
+| File | Variable | Unit |
+| ---- | ---- | ---- |
+| `E_trondelag_mean.tif` | Actual evaporation | mm/yr |
+| `Eb_trondelag_mean.tif` | Bare soil evaporation | mm/yr |
+| `Ec_trondelag_mean.tif` | Condensation | mm/yr |
+| `Ei_trondelag_mean.tif` | Interception loss | mm/yr |
+| `Ep_trondelag_mean.tif` | Potential evaporation | mm/yr |
+| `Es_trondelag_mean.tif` | Snow sublimation | mm/yr |
+| `Et_trondelag_mean.tif` | Transpiration | mm/yr |
+| `H_trondelag_mean.tif` | Sensible heat flux | W/m2 |
+| `S_trondelag_mean.tif` | Evaporative stress | - |
+| `SMrz_trondelag_mean.tif` | Root-zone soil moisture | m3/m3 |
+| `SMs_trondelag_mean.tif` | Surface soil moisture | m3/m3 |
+
+Variables are averaged over the yearly values from 1980 to 2025.
 
 ## Contact
 
