@@ -12,3 +12,6 @@ wheels/
 # Data
 canopy_tiles/
 *_output/
+*.nc
+*.tiff
+*.tif
