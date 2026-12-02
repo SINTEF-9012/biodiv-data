@@ -84,7 +84,34 @@ def clip_soilgrids_layer(
     out_dir: str,
     reproject_to_utm: bool = True,
 ) -> str:
-    """Clip one SoilGrids layer to the boundary and write a GeoTIFF. Returns output path."""
+    """Clip one SoilGrids layer to the boundary and write a GeoTIFF.
+
+    Parameters
+    ----------
+    variable : str
+        SoilGrids variable code, e.g. ``"phh2o"``.
+    depth : str
+        Depth interval, e.g. ``"0-5cm"``.
+    stat : str
+        Statistic, e.g. ``"mean"`` or ``"uncertainty"``.
+    boundary_wgs84 : geopandas.GeoDataFrame
+        Trøndelag boundary in EPSG:4326.
+    out_dir : str
+        Output folder; created if missing.
+    reproject_to_utm : bool, optional
+        Reproject to EPSG:25833 if True (default), otherwise keep the native
+        Homolosine CRS.
+
+    Returns
+    -------
+    str
+        Path of the written GeoTIFF.
+
+    Raises
+    ------
+    Exception
+        If the remote read fails after three attempts.
+    """
     vrt_url = f"{SOILGRIDS_BASE}/{variable}/{variable}_{depth}_{stat}.vrt"
     src_path = f"/vsicurl/{vrt_url}"
 
@@ -162,12 +189,27 @@ def clip_soilgrids_layer(
 
 
 def _bounds_from_transform(transform, width, height):
+    """Compute raster bounds from an affine transform and size.
+
+    Parameters
+    ----------
+    transform : affine.Affine
+        Raster transform.
+    width, height : int
+        Raster size in pixels.
+
+    Returns
+    -------
+    tuple of float
+        ``(left, bottom, right, top)``.
+    """
     left, top = transform * (0, 0)
     right, bottom = transform * (width, height)
     return left, bottom, right, top
 
 
 def main():
+    """Clip the requested SoilGrids layers to Trøndelag."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
