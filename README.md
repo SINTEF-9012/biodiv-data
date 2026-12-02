@@ -6,6 +6,17 @@ For now (testing phase), soil properties, canopy height and land evaporation are
 
 Every script takes a coverage area flag, `--trondelag` (Trøndelag county) or `--norway` (mainland Norway, without Svalbard and Jan Mayen). The area appears in output folder and file names, shown as `<area>` below. Boundaries are fetched at runtime from [robhop/fylker-og-kommuner](https://github.com/robhop/fylker-og-kommuner) (see `boundary.py`). Progress is logged with timestamps; long steps log elapsed and remaining time.
 
+## Common grid
+
+All outputs are on a common EPSG:25833 grid, chosen with `--resolution 10|100|1000` (metres, default 1000). For a given area and resolution, the grid is the area's bounding box extended outward to whole multiples of the resolution, so every file for the same area and resolution has the same size and pixel positions and can be stacked directly (see `grid.py`).
+
+- When the grid is coarser than the source (e.g. canopy at 100 m), each pixel holds the **average** of the source pixels inside it. Otherwise values are **bilinearly** interpolated.
+- Pixels whose centre lies outside the area boundary are nodata.
+- SoilGrids (~250 m) and evaporation (~0.1°) only offer 100 m and 1000 m; 10 m would just stretch coarse data.
+- Reprojection runs block by block, so memory use stays bounded even for mainland Norway at 10 m (119,129 x 149,100 pixels).
+
+The resolution appears in file names, shown as `<res>` below.
+
 ## Directory layout
 
 Run all commands from the root of this repository. Data lives in three folders (all ignored by git; see `paths.py`):
@@ -14,7 +25,7 @@ Run all commands from the root of this repository. Data lives in three folders (
 input/                 downloaded source data
 ├── canopy/            ETH canopy height tiles
 └── evaporation/       CCI evaporation NetCDF files
-work/                  temporary files (e.g. canopy/ mosaic and clip)
+work/                  cached intermediate files (canopy tile index, cropped evaporation means)
 output/                final GeoTIFFs, one folder per dataset and area
 ├── canopy_<area>/
 ├── evaporation_<area>/
@@ -39,30 +50,30 @@ $ uv sync
 
 ## Soilgrids
 
-By default, the script only fetches mean pH at 0-5cm. To produce all layers in the table below for Trøndelag, run
+By default, the script only fetches mean pH at 0-5cm. To produce all layers in the table below for Trøndelag at 1000 m, run
 
 ```sh
 $ uv run soilgrids.py --trondelag --variable bdod cec cfvo clay nitrogen ocd phh2o sand silt soc --depth 0-5cm
 $ uv run soilgrids.py --trondelag --variable ocs --depth 0-30cm
 ```
 
-Organic carbon stock (`ocs`) only exists for 0-30cm, hence the second command. Other depths (`5-15cm`, `15-30cm`, `30-60cm`, `60-100cm`, `100-200cm`) and `--stat uncertainty` are also available; see `uv run soilgrids.py --help`. Use `--norway` instead for mainland Norway.
+Organic carbon stock (`ocs`) only exists for 0-30cm, hence the second command. Other depths (`5-15cm`, `15-30cm`, `30-60cm`, `60-100cm`, `100-200cm`) and `--stat uncertainty` are also available; see `uv run soilgrids.py --help`. Use `--norway` for mainland Norway and `--resolution 100` for 100 m.
 
 This generates the following files (in `output/soilgrids_<area>`)
 
 | File | Variable | Unit | Depth |
 | ---- | ---- | ---- | ---- |
-| `bdod_0-5cm_mean_<area>_utm33n.tif` | Bulk Density | cg/cm3 | 0-5cm |
-| `cec_0-5cm_mean_<area>_utm33n.tif` | Cation Exchange Capacity at pH7 | mmol(c)/kg | 0-5cm |
-| `cfvo_0-5cm_mean_<area>_utm33n.tif` | Coarse Fragments Volume | cm3/dm3 | 0-5cm |
-| `clay_0-5cm_mean_<area>_utm33n.tif` | Clay Content | g/kg | 0-5cm |
-| `nitrogen_0-5cm_mean_<area>_utm33n.tif` | Nitrogen Content | cg/kg | 0-5cm |
-| `ocd_0-5cm_mean_<area>_utm33n.tif` | Organic Carbon Density | hg/m3 | 0-5cm |
-| `ocs_0-30cm_mean_<area>_utm33n.tif` | Organic Carbon Stock | t/ha | 0-30cm |
-| `phh2o_0-5cm_mean_<area>_utm33n.tif` | pH in Water | ph*10 | 0-5cm |
-| `sand_0-5cm_mean_<area>_utm33n.tif` | Sand| g/kg | 0-5cm |
-| `silt_0-5cm_mean_<area>_utm33n.tif` | Silt | g/kg | 0-5cm |
-| `soc_0-5cm_mean_<area>_utm33n.tif` | Soil Organic Carbon | dg/kg | 0-5cm |
+| `bdod_0-5cm_mean_<area>_<res>m.tif` | Bulk Density | cg/cm3 | 0-5cm |
+| `cec_0-5cm_mean_<area>_<res>m.tif` | Cation Exchange Capacity at pH7 | mmol(c)/kg | 0-5cm |
+| `cfvo_0-5cm_mean_<area>_<res>m.tif` | Coarse Fragments Volume | cm3/dm3 | 0-5cm |
+| `clay_0-5cm_mean_<area>_<res>m.tif` | Clay Content | g/kg | 0-5cm |
+| `nitrogen_0-5cm_mean_<area>_<res>m.tif` | Nitrogen Content | cg/kg | 0-5cm |
+| `ocd_0-5cm_mean_<area>_<res>m.tif` | Organic Carbon Density | hg/m3 | 0-5cm |
+| `ocs_0-30cm_mean_<area>_<res>m.tif` | Organic Carbon Stock | t/ha | 0-30cm |
+| `phh2o_0-5cm_mean_<area>_<res>m.tif` | pH in Water | ph*10 | 0-5cm |
+| `sand_0-5cm_mean_<area>_<res>m.tif` | Sand| g/kg | 0-5cm |
+| `silt_0-5cm_mean_<area>_<res>m.tif` | Silt | g/kg | 0-5cm |
+| `soc_0-5cm_mean_<area>_<res>m.tif` | Soil Organic Carbon | dg/kg | 0-5cm |
 
 See also https://docs.isric.org/globaldata/soilgrids/SoilGrids_faqs_01.html#sec-faq2.
 
@@ -74,15 +85,13 @@ First, download the tiles covering the area into `input/canopy/` (6 tiles for Tr
 $ ./canopy_download_tiles.sh --trondelag
 ```
 
-Then clip to the area boundary
+Then put the tiles on the grid (here at 100 m; `--resolution 10` keeps the native detail, the default is 1000 m)
 
 ```sh
-$ uv run canopy_local.py --trondelag
+$ uv run canopy_local.py --trondelag --resolution 100
 ```
 
-This generates the file `output/canopy_<area>/canopy_height_<area>_10m.tif`. Temporary mosaic and clip files go to `work/canopy/` and are removed at the end.
-
-Mainland Norway at 10m is large (several GB) and the clip and reproject currently run in memory, so a `--norway` run may need a lot of RAM.
+This generates the file `output/canopy_<area>/canopy_height_<area>_<res>m.tif` (canopy height in m; at 100 m and 1000 m the mean height per pixel). A small tile index is kept in `work/canopy/`.
 
 You can also use `uv run canopy.py --trondelag`, which reads the remotely hosted global raster and writes the same file, but it's very slow to avoid being rate limited.
 
@@ -110,7 +119,7 @@ input/evaporation
     └── SMs
 ```
 
-Then run
+Then run (default 1000 m; add `--resolution 100` for 100 m)
 
 ```sh
 $ ./evaporation.sh --trondelag
@@ -121,43 +130,43 @@ This will produce the following structure
 ```sh
 $ tree -L 2 output/evaporation_<area>
 output/evaporation_<area>
-├── E_<area>_mean.tif
-├── Eb_<area>_mean.tif
-├── Ec_<area>_mean.tif
-├── Ei_<area>_mean.tif
-├── Ep_<area>_mean.tif
-├── Es_<area>_mean.tif
-├── Et_<area>_mean.tif
-├── Ew_<area>_mean.tif
-├── H_<area>_mean.tif
-├── S_<area>_mean.tif
-├── SMrz_<area>_mean.tif
-└── SMs_<area>_mean.tif
+├── E_mean_<area>_<res>m.tif
+├── Eb_mean_<area>_<res>m.tif
+├── Ec_mean_<area>_<res>m.tif
+├── Ei_mean_<area>_<res>m.tif
+├── Ep_mean_<area>_<res>m.tif
+├── Es_mean_<area>_<res>m.tif
+├── Et_mean_<area>_<res>m.tif
+├── Ew_mean_<area>_<res>m.tif
+├── H_mean_<area>_<res>m.tif
+├── S_mean_<area>_<res>m.tif
+├── SMrz_mean_<area>_<res>m.tif
+└── SMs_mean_<area>_<res>m.tif
 ```
 
 Where files contain the following variables
 
 | File | Variable | Unit |
 | ---- | ---- | ---- |
-| `E_<area>_mean.tif` | Actual evaporation | mm/yr |
-| `Eb_<area>_mean.tif` | Bare soil evaporation | mm/yr |
-| `Ec_<area>_mean.tif` | Condensation | mm/yr |
-| `Ei_<area>_mean.tif` | Interception loss | mm/yr |
-| `Ep_<area>_mean.tif` | Potential evaporation | mm/yr |
-| `Es_<area>_mean.tif` | Snow sublimation | mm/yr |
-| `Et_<area>_mean.tif` | Transpiration | mm/yr |
-| `Ew_<area>_mean.tif` | Open-water evaporation | mm/yr |
-| `H_<area>_mean.tif` | Sensible heat flux | W/m2 |
-| `S_<area>_mean.tif` | Evaporative stress | - |
-| `SMrz_<area>_mean.tif` | Root-zone soil moisture | m3/m3 |
-| `SMs_<area>_mean.tif` | Surface soil moisture | m3/m3 |
+| `E_mean_<area>_<res>m.tif` | Actual evaporation | mm/yr |
+| `Eb_mean_<area>_<res>m.tif` | Bare soil evaporation | mm/yr |
+| `Ec_mean_<area>_<res>m.tif` | Condensation | mm/yr |
+| `Ei_mean_<area>_<res>m.tif` | Interception loss | mm/yr |
+| `Ep_mean_<area>_<res>m.tif` | Potential evaporation | mm/yr |
+| `Es_mean_<area>_<res>m.tif` | Snow sublimation | mm/yr |
+| `Et_mean_<area>_<res>m.tif` | Transpiration | mm/yr |
+| `Ew_mean_<area>_<res>m.tif` | Open-water evaporation | mm/yr |
+| `H_mean_<area>_<res>m.tif` | Sensible heat flux | W/m2 |
+| `S_mean_<area>_<res>m.tif` | Evaporative stress | - |
+| `SMrz_mean_<area>_<res>m.tif` | Root-zone soil moisture | m3/m3 |
+| `SMs_mean_<area>_<res>m.tif` | Surface soil moisture | m3/m3 |
 
-Variables are averaged over the yearly values from 1980 to 2025. Output stays on the product's 0.1° grid in EPSG:4326 (the SoilGrids and canopy outputs are in EPSG:25833).
+Variables are averaged over the yearly values from 1980 to 2025, then put on the common grid. The time mean cropped to the area is cached in `work/evaporation/`.
 
 To process a single variable, run
 
 ```sh
-$ uv run evaporation.py --trondelag --input-dir input/evaporation/yearly/S --var S
+$ uv run evaporation.py --trondelag --var S
 ```
 
 ## Development
