@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Download the ETH canopy height tiles that cover an area into canopy_tiles/.
+# Download the ETH canopy height tiles that cover an area into input/canopy/.
 # The tile list comes from canopy_tiles.py (tiles intersecting the boundary).
 # Logs elapsed, remaining and estimated total time after each tile.
 #
@@ -25,7 +25,8 @@ TILES=($tile_list)
 TOTAL=${#TILES[@]}
 log "${TOTAL} tile(s) to download for ${AREA_FLAG#--}"
 
-mkdir -p canopy_tiles
+TILE_DIR=input/canopy
+mkdir -p "$TILE_DIR"
 SECONDS=0
 done_count=0
 FAILED=()
@@ -34,9 +35,9 @@ for tile in "${TILES[@]}"; do
     path="https://libdrive.ethz.ch/index.php/s/cO8or7iOe5dT2Rt/download?path=%2F3deg_cogs&files=${fname}"
     log "Downloading ${fname}"
     log "  from ${path}"
-    if ! curl --fail --location --output "./canopy_tiles/${fname}" "$path"; then
+    if ! curl --fail --location --output "${TILE_DIR}/${fname}" "$path"; then
         log "  !! FAILED ${fname}"
-        rm -f "./canopy_tiles/${fname}"
+        rm -f "${TILE_DIR}/${fname}"
         FAILED+=("$tile")
     fi
     done_count=$((done_count + 1))

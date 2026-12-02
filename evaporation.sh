@@ -7,9 +7,9 @@
 #   ./evaporation.sh --trondelag | --norway [base_dir] [out_dir]
 #
 #   base_dir  Parent folder containing the per-variable subfolders
-#             (default: data/cci-evaporation/yearly)
+#             (default: input/evaporation/yearly)
 #   out_dir   Where to write the output GeoTIFFs
-#             (default: output/cci-evaporation/<area>)
+#             (default: output/evaporation_<area>)
 #
 # Continues past failures (e.g. a missing directory, or a variable name
 # that doesn't match the NetCDF variable inside its files) and prints a
@@ -27,8 +27,8 @@ case "${1:-}" in
 esac
 AREA="${AREA_FLAG#--}"
 
-BASE_DIR="${2:-data/cci-evaporation/yearly}"
-OUT_DIR="${3:-output/cci-evaporation/${AREA}}"
+BASE_DIR="${2:-input/evaporation/yearly}"
+OUT_DIR="${3:-output/evaporation_${AREA}}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PYTHON_SCRIPT="${SCRIPT_DIR}/evaporation.py"
 

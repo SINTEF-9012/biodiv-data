@@ -8,8 +8,8 @@ else locally: mosaic -> clip -> reproject. No repeated remote range-requests,
 so none of the rate-limiting/slowness from the VRT approach applies.
 
 Usage:
-    uv run canopy_local.py --trondelag --tile-dir canopy_tiles
-    uv run canopy_local.py --norway --tile-dir canopy_tiles -o output.tif
+    uv run canopy_local.py --trondelag
+    uv run canopy_local.py --norway --tile-dir input/canopy -o canopy_norway.tif
 """
 
 import argparse
@@ -24,6 +24,7 @@ from rasterio.merge import merge
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 
 from boundary import AREAS, add_area_argument, get_boundary
+from paths import input_dir, output_dir, work_dir
 from progress import heartbeat
 
 logger = logging.getLogger(__name__)
@@ -104,7 +105,10 @@ def mosaic_tiles_to_file(
 
 
 def clip_and_reproject(
-    tmp_mosaic_path: str, boundary_native: gpd.GeoDataFrame, out_path: str
+    tmp_mosaic_path: str,
+    boundary_native: gpd.GeoDataFrame,
+    out_path: str,
+    tmp_dir: str,
 ) -> str:
     """Clip the mosaic to the boundary and reproject it to ``OUTPUT_CRS``.
 
@@ -116,6 +120,8 @@ def clip_and_reproject(
         Area boundary in the mosaic's CRS.
     out_path : str
         Path of the output GeoTIFF.
+    tmp_dir : str
+        Folder for the temporary GeoTIFF; created if missing.
 
     Returns
     -------
@@ -124,7 +130,9 @@ def clip_and_reproject(
     """
     geoms = [boundary_native.geometry.iloc[0].__geo_interface__]
 
-    tmp_clipped_path = out_path + ".clipped_tmp.tif"
+    os.makedirs(tmp_dir, exist_ok=True)
+    name = os.path.basename(out_path).removesuffix(".tif")
+    tmp_clipped_path = os.path.join(tmp_dir, f"{name}_clipped_tmp.tif")
     with rasterio.open(tmp_mosaic_path) as src:
         clipped, clipped_transform = mask(
             src, geoms, crop=True, filled=True, nodata=src.nodata
@@ -178,15 +186,16 @@ def main() -> None:
     add_area_argument(parser)
     parser.add_argument(
         "--tile-dir",
-        required=True,
-        help="Folder containing the downloaded canopy height GeoTIFF tiles",
+        default=input_dir("canopy"),
+        help="Folder containing the downloaded canopy height GeoTIFF tiles "
+        "(default: %(default)s)",
     )
     parser.add_argument(
         "-o",
         "--output",
         default=None,
         help="Output GeoTIFF path "
-        "(default: canopy_<area>_output/canopy_height_<area>_10m.tif)",
+        "(default: output/canopy_<area>/canopy_height_<area>_10m.tif)",
     )
     args = parser.parse_args()
     logging.basicConfig(
@@ -195,8 +204,10 @@ def main() -> None:
     )
 
     output = args.output or os.path.join(
-        f"canopy_{args.area}_output", f"canopy_height_{args.area}_10m.tif"
+        output_dir("canopy", args.area), f"canopy_height_{args.area}_10m.tif"
     )
+    tmp_dir = work_dir("canopy")
+    os.makedirs(tmp_dir, exist_ok=True)
     out_dir = os.path.dirname(output)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
@@ -214,14 +225,17 @@ def main() -> None:
     boundary_native = boundary.to_crs(tile_crs)
     bounds_native = tuple(boundary_native.total_bounds)  # (minx, miny, maxx, maxy)
 
-    tmp_mosaic_path = output + ".mosaic_tmp.tif"
+    name = os.path.basename(output).removesuffix(".tif")
+    tmp_mosaic_path = os.path.join(tmp_dir, f"{name}_mosaic_tmp.tif")
     logger.info("Mosaicking tiles to the area's bounding box (streamed to disk)")
     with heartbeat(logger, "Mosaic"):
         mosaic_tiles_to_file(tile_paths, bounds_native, tmp_mosaic_path)
 
     logger.info("Clipping to %s and reprojecting to %s", AREAS[args.area], OUTPUT_CRS)
     with heartbeat(logger, "Clip + reproject"):
-        result_path = clip_and_reproject(tmp_mosaic_path, boundary_native, output)
+        result_path = clip_and_reproject(
+            tmp_mosaic_path, boundary_native, output, tmp_dir
+        )
     os.remove(tmp_mosaic_path)
 
     logger.info("Done. Wrote %s", result_path)

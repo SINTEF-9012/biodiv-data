@@ -28,6 +28,7 @@ from rasterio.mask import mask
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 
 from boundary import AREAS, add_area_argument, get_boundary
+from paths import output_dir, work_dir
 from progress import heartbeat
 
 logger = logging.getLogger(__name__)
@@ -126,7 +127,10 @@ def read_with_retry[T](
 
 
 def clip_and_reproject(
-    src: DatasetReader, boundary_wgs84: gpd.GeoDataFrame, out_path: str
+    src: DatasetReader,
+    boundary_wgs84: gpd.GeoDataFrame,
+    out_path: str,
+    tmp_dir: str,
 ) -> str:
     """Clip the remote raster to the boundary and reproject to ``OUTPUT_CRS``.
 
@@ -141,6 +145,8 @@ def clip_and_reproject(
         Area boundary in EPSG:4326.
     out_path : str
         Path of the output GeoTIFF.
+    tmp_dir : str
+        Folder for the temporary GeoTIFF; created if missing.
 
     Returns
     -------
@@ -162,7 +168,9 @@ def clip_and_reproject(
         }
     )
 
-    tmp_path = out_path.replace(".tif", "_native.tif")
+    os.makedirs(tmp_dir, exist_ok=True)
+    name = os.path.basename(out_path).removesuffix(".tif")
+    tmp_path = os.path.join(tmp_dir, f"{name}_native.tif")
     with rasterio.open(tmp_path, "w", **clipped_meta) as dst:
         dst.write(clipped)
 
@@ -210,7 +218,7 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    out_dir = f"canopy_{args.area}_output"
+    out_dir = output_dir("canopy", args.area)
     os.makedirs(out_dir, exist_ok=True)
 
     boundary = get_boundary(args.area)
@@ -223,7 +231,9 @@ def main() -> None:
             "Clipping to %s and reprojecting to %s", AREAS[args.area], OUTPUT_CRS
         )
         with heartbeat(logger, "Remote read + clip + reproject"):
-            result_path = clip_and_reproject(src, boundary, out_path)
+            result_path = clip_and_reproject(
+                src, boundary, out_path, work_dir("canopy")
+            )
         src.close()
 
     logger.info("Done. Wrote %s", result_path)

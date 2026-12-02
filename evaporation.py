@@ -12,8 +12,8 @@ global 0.1-degree lat/lon grid (1800 x 3600), as produced by the CCI Land
 Evaporation Consortium product.
 
 Usage:
-    uv run evaporation.py --trondelag --input-dir data/cci-evaporation/yearly/S --var S
-    uv run evaporation.py --norway --input-dir data/cci-evaporation/yearly/S --var S
+    uv run evaporation.py --trondelag --input-dir input/evaporation/yearly/S --var S
+    uv run evaporation.py --norway --input-dir input/evaporation/yearly/S --var S
 """
 
 import argparse
@@ -27,6 +27,7 @@ import rioxarray  # noqa: F401 -- registers the .rio accessor on xarray objects
 import xarray as xr
 
 from boundary import AREAS, add_area_argument, get_boundary
+from paths import output_dir
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +147,8 @@ def main() -> None:
         "-o",
         "--output",
         default=None,
-        help="Output GeoTIFF path (default: <var>_<area>_mean.tif)",
+        help="Output GeoTIFF path "
+        "(default: output/evaporation_<area>/<var>_<area>_mean.tif)",
     )
     parser.add_argument(
         "--pattern",
@@ -160,7 +162,12 @@ def main() -> None:
     )
 
     pattern = args.pattern or f"{args.var}_*_ESA_CCI_E_v0.2_YR.nc"
-    output = args.output or f"{args.var}_{args.area}_mean.tif"
+    output = args.output or os.path.join(
+        output_dir("evaporation", args.area), f"{args.var}_{args.area}_mean.tif"
+    )
+    out_dir = os.path.dirname(output)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
 
     logger.info("Globbing %r in %r", pattern, args.input_dir)
     files = find_files(args.input_dir, pattern)

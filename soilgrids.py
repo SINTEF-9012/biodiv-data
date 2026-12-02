@@ -51,6 +51,7 @@ from rasterio.warp import Resampling, calculate_default_transform, reproject
 from shapely.geometry import mapping
 
 from boundary import add_area_argument, get_boundary
+from paths import output_dir
 from progress import heartbeat, log_progress
 
 logger = logging.getLogger(__name__)
@@ -235,7 +236,7 @@ def main() -> None:
     parser.add_argument(
         "--out-dir",
         default=None,
-        help="Output directory (default: soilgrids_<area>_output)",
+        help="Output directory (default: output/soilgrids_<area>)",
     )
     parser.add_argument(
         "--no-reproject",
@@ -248,7 +249,7 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
-    out_dir = args.out_dir or f"soilgrids_{args.area}_output"
+    out_dir = args.out_dir or output_dir("soilgrids", args.area)
     boundary = get_boundary(args.area)
 
     outputs = []
