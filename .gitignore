@@ -15,3 +15,7 @@ canopy_tiles/
 *.nc
 *.tiff
 *.tif
+
+# Mac
+**/.DS_Store
+
