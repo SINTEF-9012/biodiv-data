@@ -25,6 +25,7 @@ from rasterio.merge import merge
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 
 from boundary import get_trondelag_boundary
+from progress import heartbeat
 
 logger = logging.getLogger(__name__)
 
@@ -157,10 +158,12 @@ def main():
 
     tmp_mosaic_path = args.output + ".mosaic_tmp.tif"
     logger.info("Mosaicking tiles to the Trøndelag bounding box (streamed to disk)")
-    mosaic_tiles_to_file(tile_paths, bounds_native, tmp_mosaic_path)
+    with heartbeat(logger, "Mosaic"):
+        mosaic_tiles_to_file(tile_paths, bounds_native, tmp_mosaic_path)
 
     logger.info("Clipping to Trøndelag and reprojecting to %s", OUTPUT_CRS)
-    result_path = clip_and_reproject(tmp_mosaic_path, boundary_native, args.output)
+    with heartbeat(logger, "Clip + reproject"):
+        result_path = clip_and_reproject(tmp_mosaic_path, boundary_native, args.output)
     os.remove(tmp_mosaic_path)
 
     logger.info("Done. Wrote %s", result_path)
