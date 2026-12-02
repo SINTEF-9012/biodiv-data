@@ -15,7 +15,17 @@ All outputs are on a common EPSG:25833 grid, chosen with `--resolution 10|100|10
 - SoilGrids (~250 m) and evaporation (~0.1°) only offer 100 m and 1000 m; 10 m would just stretch coarse data.
 - Reprojection runs block by block, so memory use stays bounded even for mainland Norway at 10 m (119,129 x 149,100 pixels).
 
-The resolution appears in file names, shown as `<res>` below.
+To skip reprojection, use `--native` instead of `--resolution`. The data is then only clipped to the area, keeping the source's own CRS, pixel size and pixel positions, with no resampling:
+
+| Dataset | Native grid |
+| ---- | ---- |
+| SoilGrids | Interrupted Goode Homolosine, 250 m |
+| Canopy | EPSG:4326, 1/12000° (~4 x 9 m in Norway) |
+| Evaporation | EPSG:4326, 0.1° |
+
+Native files differ between datasets and can't be stacked without reprojecting. Canopy for mainland Norway at native resolution is very large.
+
+The resolution appears in file names, shown as `<res>` below (`1000m`, `100m`, `10m`, or `native`).
 
 ## Directory layout
 
