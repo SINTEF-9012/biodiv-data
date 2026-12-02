@@ -1,10 +1,7 @@
 """Progress logging helpers for long-running steps."""
 
 import logging
-import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 
 
 def format_duration(seconds: float) -> str:
@@ -63,45 +60,3 @@ def log_progress(
         format_duration(est_total - elapsed),
         format_duration(est_total),
     )
-
-
-@contextmanager
-def heartbeat(
-    logger: logging.Logger, label: str, interval: float = 30.0
-) -> Iterator[None]:
-    """Log elapsed time regularly while a blocking call runs.
-
-    Use this around single long calls (GDAL reads, merges, reprojections)
-    that give no progress of their own, so remaining time is unknown.
-
-    Parameters
-    ----------
-    logger : logging.Logger
-        Logger to write to.
-    label : str
-        Name of the step, used as the message prefix.
-    interval : float, optional
-        Seconds between messages. Default is 30.
-
-    Yields
-    ------
-    None
-    """
-    start = time.monotonic()
-    stop = threading.Event()
-
-    def run() -> None:
-        while not stop.wait(interval):
-            elapsed = format_duration(time.monotonic() - start)
-            logger.info("%s: still running, elapsed %s", label, elapsed)
-
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-    logger.info("%s: started", label)
-    try:
-        yield
-    finally:
-        stop.set()
-        thread.join()
-        elapsed = format_duration(time.monotonic() - start)
-        logger.info("%s: ended after %s", label, elapsed)

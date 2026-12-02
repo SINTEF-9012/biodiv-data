@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Average yearly ESA CCI Land Evaporation files over time and clip to an area.
+Average yearly ESA CCI Land Evaporation files and put them on the common grid.
 
 Expects files like:
     S_1982_ESA_CCI_E_v0.2_YR.nc
@@ -11,9 +11,13 @@ evaporative stress, 'E' for actual evaporation, 'H' for heat flux, etc.) on a
 global 0.1-degree lat/lon grid (1800 x 3600), as produced by the CCI Land
 Evaporation Consortium product.
 
+The time mean is cropped to the area's bounding box, cached in
+work/evaporation/ and warped onto the EPSG:25833 grid (see grid.py). The
+source is ~0.1 degree (several km), so 10 m output is not offered.
+
 Usage:
-    uv run evaporation.py --trondelag --input-dir input/evaporation/yearly/S --var S
-    uv run evaporation.py --norway --input-dir input/evaporation/yearly/S --var S
+    uv run evaporation.py --trondelag --var S
+    uv run evaporation.py --norway --var S --resolution 100
 """
 
 import argparse
@@ -23,13 +27,18 @@ import os
 
 import geopandas as gpd
 import numpy as np
+import rasterio
 import rioxarray  # noqa: F401 -- registers the .rio accessor on xarray objects
 import xarray as xr
 
-from boundary import AREAS, add_area_argument, get_boundary
-from paths import output_dir
+from boundary import add_area_argument, get_boundary
+from grid import add_resolution_argument, make_grid, warp_to_grid
+from paths import input_dir, output_dir, work_dir
 
 logger = logging.getLogger(__name__)
+
+SOURCE_RESOLUTION = 5000  # metres; 0.1 degree is ~5 km east-west at 63N
+BBOX_MARGIN = 0.5  # degrees kept around the area so edge pixels can interpolate
 
 
 def find_files(folder: str, pattern: str) -> list[str]:
@@ -104,39 +113,49 @@ def stack_and_average(files: list[str], data_var: str) -> xr.DataArray:
     return mean_da
 
 
-def clip_to_area(mean_da: xr.DataArray, boundary: gpd.GeoDataFrame) -> xr.DataArray:
-    """Clip the averaged grid to an area boundary.
+def crop_to_area(
+    mean_da: xr.DataArray, boundary: gpd.GeoDataFrame, out_path: str
+) -> str:
+    """Crop the averaged grid to the area's bounding box and write a GeoTIFF.
 
-    The product's lat/lon grid is plain geographic EPSG:4326, so no
-    reprojection is needed: the CRS is tagged and the grid clipped.
+    A margin of ``BBOX_MARGIN`` degrees is kept so pixels at the area's edge
+    have neighbours to interpolate from when warped onto the grid.
 
     Parameters
     ----------
     mean_da : xarray.DataArray
-        Time-averaged grid with ``lat`` and ``lon`` dimensions.
+        Time-averaged grid with ``lat`` and ``lon`` dimensions in EPSG:4326.
     boundary : geopandas.GeoDataFrame
-        Area boundary polygon.
+        Area boundary in EPSG:4326.
+    out_path : str
+        Path of the cropped GeoTIFF (float32, NaN as nodata).
 
     Returns
     -------
-    xarray.DataArray
-        Grid cropped to the boundary's extent, NaN outside the polygon.
+    str
+        ``out_path``.
     """
+    minx, miny, maxx, maxy = boundary.total_bounds
     mean_da = mean_da.rio.write_crs("EPSG:4326")
     mean_da = mean_da.rio.set_spatial_dims(x_dim="lon", y_dim="lat")
-    mean_da = mean_da.rio.write_nodata(np.nan)
-    clipped = mean_da.rio.clip(boundary.geometry.values, boundary.crs, drop=True)
-    return clipped
+    cropped = mean_da.rio.clip_box(
+        minx - BBOX_MARGIN, miny - BBOX_MARGIN, maxx + BBOX_MARGIN, maxy + BBOX_MARGIN
+    )
+    cropped = cropped.astype("float32").rio.write_nodata(np.nan)
+    cropped.rio.to_raster(out_path, compress="deflate")
+    return out_path
 
 
 def main() -> None:
     """Average one CCI evaporation variable over time and clip to an area."""
     parser = argparse.ArgumentParser(description=__doc__)
     add_area_argument(parser)
+    add_resolution_argument(parser, allowed=(100, 1000))
     parser.add_argument(
         "--input-dir",
-        required=True,
-        help="Folder containing the yearly NetCDF files",
+        default=None,
+        help="Folder containing the yearly NetCDF files "
+        "(default: input/evaporation/yearly/<var>)",
     )
     parser.add_argument(
         "--var",
@@ -148,7 +167,7 @@ def main() -> None:
         "--output",
         default=None,
         help="Output GeoTIFF path "
-        "(default: output/evaporation_<area>/<var>_<area>_mean.tif)",
+        "(default: output/evaporation_<area>/<var>_mean_<area>_<resolution>m.tif)",
     )
     parser.add_argument(
         "--pattern",
@@ -162,34 +181,45 @@ def main() -> None:
     )
 
     pattern = args.pattern or f"{args.var}_*_ESA_CCI_E_v0.2_YR.nc"
+    input_folder = args.input_dir or os.path.join(
+        input_dir("evaporation"), "yearly", args.var
+    )
     output = args.output or os.path.join(
-        output_dir("evaporation", args.area), f"{args.var}_{args.area}_mean.tif"
+        output_dir("evaporation", args.area),
+        f"{args.var}_mean_{args.area}_{args.resolution}m.tif",
     )
     out_dir = os.path.dirname(output)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
 
-    logger.info("Globbing %r in %r", pattern, args.input_dir)
-    files = find_files(args.input_dir, pattern)
+    os.makedirs(work_dir("evaporation"), exist_ok=True)
+
+    logger.info("Globbing %r in %r", pattern, input_folder)
+    files = find_files(input_folder, pattern)
     logger.info("Found %d file(s)", len(files))
 
     boundary = get_boundary(args.area)
+    grid = make_grid(boundary, args.resolution)
 
     logger.info("Stacking and averaging over time")
     mean_da = stack_and_average(files, args.var)
 
-    logger.info("Clipping to %s", AREAS[args.area])
-    clipped = clip_to_area(mean_da, boundary)
+    cropped_path = os.path.join(
+        work_dir("evaporation"), f"{args.var}_mean_{args.area}_epsg4326.tif"
+    )
+    logger.info("Cropping to the area's bounding box: %s", cropped_path)
+    crop_to_area(mean_da, boundary, cropped_path)
 
-    logger.info("Writing %s", output)
-    clipped.rio.to_raster(output, compress="deflate")
-
+    with rasterio.open(cropped_path) as src:
+        warp_to_grid(src, output, grid, boundary, SOURCE_RESOLUTION)
+        with rasterio.open(output) as out:
+            data = out.read(1, masked=True)
     logger.info(
-        "Done. Wrote %s (shape %s, value range %.4f to %.4f)",
+        "Done. Wrote %s (%d valid pixels, value range %.4f to %.4f)",
         output,
-        clipped.shape,
-        float(clipped.min()),
-        float(clipped.max()),
+        data.count(),
+        float(data.min()),
+        float(data.max()),
     )
 
 

@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
-Clip the remote ETH Global Canopy Height (10m, 2020) mosaic to an area.
+Put the remote ETH Global Canopy Height (10m, 2020) mosaic on the common grid.
 
 The ETH canopy height product (Lang et al. 2023, Nature Ecology & Evolution;
 https://langnico.github.io/globalcanopyheight/) is published as a mosaic of
 Cloud-Optimized GeoTIFFs, described by a .vrt file hosted on ETH's libdrive.
 
 As with the SoilGrids script, we open the remote VRT via GDAL's /vsicurl/
-virtual filesystem and do a windowed read + mask, so only the tiles that
-actually intersect the area get pulled over the wire.
+virtual filesystem and warp it block by block onto the EPSG:25833 grid (see
+grid.py), so only the tiles that intersect the area get pulled over the wire.
+This is slow because of rate limiting; canopy_local.py is the faster route.
 
 Usage:
-    uv run canopy.py --trondelag
+    uv run canopy.py --trondelag --resolution 100
 """
 
 import argparse
@@ -20,15 +21,12 @@ import os
 import time
 from collections.abc import Callable
 
-import geopandas as gpd
 import rasterio
 from rasterio.io import DatasetReader
-from rasterio.mask import mask
-from rasterio.warp import Resampling, calculate_default_transform, reproject
 
-from boundary import AREAS, add_area_argument, get_boundary
-from paths import output_dir, work_dir
-from progress import heartbeat
+from boundary import add_area_argument, get_boundary
+from grid import add_resolution_argument, make_grid, warp_to_grid
+from paths import output_dir
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +51,7 @@ LIBDRIVE_SHARE = "https://libdrive.ethz.ch/index.php/s/cO8or7iOe5dT2Rt/download"
 VRT_FILENAME = "ETH_GlobalCanopyHeight_10m_2020_mosaic_Map.vrt"
 VRT_URL = f"{LIBDRIVE_SHARE}?path=%2F&files={VRT_FILENAME}"
 
-OUTPUT_CRS = "EPSG:25833"  # ETRS89 / UTM zone 33N — Norway standard
+SOURCE_RESOLUTION = 10  # metres
 
 
 def open_remote_vrt() -> DatasetReader:
@@ -125,93 +123,13 @@ def read_with_retry[T](
     return read_fn()
 
 
-def clip_and_reproject(
-    src: DatasetReader,
-    boundary_wgs84: gpd.GeoDataFrame,
-    out_path: str,
-    tmp_dir: str,
-) -> str:
-    """Clip the remote raster to the boundary and reproject to ``OUTPUT_CRS``.
-
-    The boundary is reprojected into the raster's own CRS so only the window
-    covering the area is read.
-
-    Parameters
-    ----------
-    src : rasterio.io.DatasetReader
-        Open remote raster.
-    boundary_wgs84 : geopandas.GeoDataFrame
-        Area boundary in EPSG:4326.
-    out_path : str
-        Path of the output GeoTIFF.
-    tmp_dir : str
-        Folder for the temporary GeoTIFF; created if missing.
-
-    Returns
-    -------
-    str
-        ``out_path``.
-    """
-    boundary_native = boundary_wgs84.to_crs(src.crs)
-    geoms = [boundary_native.geometry.iloc[0].__geo_interface__]
-
-    clipped, clipped_transform = read_with_retry(
-        lambda: mask(src, geoms, crop=True, filled=True, nodata=src.nodata)
-    )
-    clipped_meta = src.meta.copy()
-    clipped_meta.update(
-        {
-            "height": clipped.shape[1],
-            "width": clipped.shape[2],
-            "transform": clipped_transform,
-        }
-    )
-
-    os.makedirs(tmp_dir, exist_ok=True)
-    name = os.path.basename(out_path).removesuffix(".tif")
-    tmp_path = os.path.join(tmp_dir, f"{name}_native.tif")
-    with rasterio.open(tmp_path, "w", **clipped_meta) as dst:
-        dst.write(clipped)
-
-    # Reproject the clipped raster to the target CRS
-    with rasterio.open(tmp_path) as tmp_src:
-        transform, width, height = calculate_default_transform(
-            tmp_src.crs, OUTPUT_CRS, tmp_src.width, tmp_src.height, *tmp_src.bounds
-        )
-        out_meta = tmp_src.meta.copy()
-        out_meta.update(
-            {
-                "crs": OUTPUT_CRS,
-                "transform": transform,
-                "width": width,
-                "height": height,
-                "compress": "deflate",
-                "predictor": 2,
-            }
-        )
-
-        with rasterio.open(out_path, "w", **out_meta) as dst:
-            for band_idx in range(1, tmp_src.count + 1):
-                reproject(
-                    source=rasterio.band(tmp_src, band_idx),
-                    destination=rasterio.band(dst, band_idx),
-                    src_transform=tmp_src.transform,
-                    src_crs=tmp_src.crs,
-                    dst_transform=transform,
-                    dst_crs=OUTPUT_CRS,
-                    resampling=Resampling.bilinear,
-                )
-
-    os.remove(tmp_path)
-    return out_path
-
-
 def main() -> None:
-    """Read the remote canopy height mosaic, clip to an area and reproject."""
+    """Warp the remote canopy height mosaic onto the grid of the chosen area."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     add_area_argument(parser)
+    add_resolution_argument(parser)
     args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO,
@@ -221,19 +139,17 @@ def main() -> None:
     os.makedirs(out_dir, exist_ok=True)
 
     boundary = get_boundary(args.area)
+    grid = make_grid(boundary, args.resolution)
+    out_path = os.path.join(
+        out_dir, f"canopy_height_{args.area}_{args.resolution}m.tif"
+    )
 
-    logger.info("Opening remote canopy height mosaic (windowed read only)")
-    out_path = os.path.join(out_dir, f"canopy_height_{args.area}_10m.tif")
+    def warp() -> str:
+        with open_remote_vrt() as src:
+            return warp_to_grid(src, out_path, grid, boundary, SOURCE_RESOLUTION)
+
     with rasterio.Env(**GDAL_HTTP_ENV):
-        src = open_remote_vrt()
-        logger.info(
-            "Clipping to %s and reprojecting to %s", AREAS[args.area], OUTPUT_CRS
-        )
-        with heartbeat(logger, "Remote read + clip + reproject"):
-            result_path = clip_and_reproject(
-                src, boundary, out_path, work_dir("canopy")
-            )
-        src.close()
+        result_path = read_with_retry(warp)
 
     logger.info("Done. Wrote %s", result_path)
 
