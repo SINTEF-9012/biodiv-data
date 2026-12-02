@@ -45,6 +45,7 @@ import time
 
 import geopandas as gpd
 import rasterio
+from affine import Affine
 from rasterio.mask import mask
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 from shapely.geometry import mapping
@@ -188,7 +189,9 @@ def clip_soilgrids_layer(
     return out_path
 
 
-def _bounds_from_transform(transform, width, height):
+def _bounds_from_transform(
+    transform: Affine, width: int, height: int
+) -> tuple[float, float, float, float]:
     """Compute raster bounds from an affine transform and size.
 
     Parameters
@@ -208,7 +211,7 @@ def _bounds_from_transform(transform, width, height):
     return left, bottom, right, top
 
 
-def main():
+def main() -> None:
     """Clip the requested SoilGrids layers to Trøndelag."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter

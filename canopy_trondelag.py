@@ -14,10 +14,12 @@ actually intersect Trøndelag get pulled over the wire.
 import logging
 import os
 import time
+from collections.abc import Callable
 
 import geopandas as gpd
 import numpy as np
 import rasterio
+from rasterio.io import DatasetReader
 from rasterio.mask import mask
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 
@@ -51,7 +53,7 @@ OUTPUT_CRS = "EPSG:25833"  # ETRS89 / UTM zone 33N — Norway standard
 OUTPUT_DIR = "canopy_trondelag_output"
 
 
-def open_remote_vrt():
+def open_remote_vrt() -> DatasetReader:
     """Open the remote canopy height mosaic VRT via ``/vsicurl/``.
 
     Must be called inside an active ``with rasterio.Env(**GDAL_HTTP_ENV):``
@@ -74,7 +76,9 @@ def open_remote_vrt():
     return src
 
 
-def read_with_retry(read_fn, max_attempts=6, base_delay=20):
+def read_with_retry[T](
+    read_fn: Callable[[], T], max_attempts: int = 6, base_delay: float = 20
+) -> T:
     """Call a read function, retrying with growing delays on HTTP errors.
 
     Handles transient errors such as 429 from a rate-limited share link.
@@ -84,7 +88,7 @@ def read_with_retry(read_fn, max_attempts=6, base_delay=20):
     Parameters
     ----------
     read_fn : callable
-        Function without arguments that performs the read.
+        Function without arguments that performs the read and returns ``T``.
     max_attempts : int, optional
         Number of attempts before giving up. Default is 6.
     base_delay : float, optional
@@ -93,7 +97,7 @@ def read_with_retry(read_fn, max_attempts=6, base_delay=20):
 
     Returns
     -------
-    object
+    T
         Whatever ``read_fn`` returns.
 
     Raises
@@ -101,12 +105,10 @@ def read_with_retry(read_fn, max_attempts=6, base_delay=20):
     rasterio.errors.RasterioIOError
         If the last attempt fails.
     """
-    for attempt in range(1, max_attempts + 1):
+    for attempt in range(1, max_attempts):
         try:
             return read_fn()
         except rasterio.errors.RasterioIOError as e:
-            if attempt == max_attempts:
-                raise
             delay = base_delay * attempt
             logger.warning(
                 "Read failed (%s); attempt %d/%d, retrying in %ds",
@@ -116,9 +118,13 @@ def read_with_retry(read_fn, max_attempts=6, base_delay=20):
                 delay,
             )
             time.sleep(delay)
+    # Last attempt: let any error propagate.
+    return read_fn()
 
 
-def clip_and_reproject(src, boundary_wgs84: gpd.GeoDataFrame, out_path: str) -> str:
+def clip_and_reproject(
+    src: DatasetReader, boundary_wgs84: gpd.GeoDataFrame, out_path: str
+) -> str:
     """Clip the remote raster to the boundary and reproject to ``OUTPUT_CRS``.
 
     The boundary is reprojected into the raster's own CRS so only the window
@@ -190,7 +196,7 @@ def clip_and_reproject(src, boundary_wgs84: gpd.GeoDataFrame, out_path: str) -> 
     return out_path
 
 
-def main():
+def main() -> None:
     """Read the remote canopy height mosaic, clip to Trøndelag and reproject."""
     logging.basicConfig(
         level=logging.INFO,

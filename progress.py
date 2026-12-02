@@ -3,6 +3,7 @@
 import logging
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 
 
@@ -65,7 +66,9 @@ def log_progress(
 
 
 @contextmanager
-def heartbeat(logger: logging.Logger, label: str, interval: float = 30.0):
+def heartbeat(
+    logger: logging.Logger, label: str, interval: float = 30.0
+) -> Iterator[None]:
     """Log elapsed time regularly while a blocking call runs.
 
     Use this around single long calls (GDAL reads, merges, reprojections)
@@ -87,7 +90,7 @@ def heartbeat(logger: logging.Logger, label: str, interval: float = 30.0):
     start = time.monotonic()
     stop = threading.Event()
 
-    def run():
+    def run() -> None:
         while not stop.wait(interval):
             elapsed = format_duration(time.monotonic() - start)
             logger.info("%s: still running, elapsed %s", label, elapsed)

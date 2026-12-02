@@ -67,7 +67,11 @@ def find_tiles(folder: str) -> list[str]:
     return tiles
 
 
-def mosaic_tiles_to_file(tile_paths: list[str], bounds_native, tmp_mosaic_path: str):
+def mosaic_tiles_to_file(
+    tile_paths: list[str],
+    bounds_native: tuple[float, float, float, float],
+    tmp_mosaic_path: str,
+) -> str:
     """Merge local tiles within a bounding box and write the result to disk.
 
     Writing via ``merge(dst_path=...)`` makes rasterio do a windowed read per
@@ -171,7 +175,7 @@ def clip_and_reproject(
     return out_path
 
 
-def main():
+def main() -> None:
     """Mosaic local canopy height tiles, clip to Trøndelag and reproject."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(

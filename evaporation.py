@@ -130,7 +130,7 @@ def clip_to_trondelag(
     return clipped
 
 
-def main():
+def main() -> None:
     """Average one CCI evaporation variable over time and clip to Trøndelag."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
