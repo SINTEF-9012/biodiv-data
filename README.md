@@ -2,7 +2,9 @@
 
 This repository contains scripts to download (or remotely access) globally available covariates to help scale biodiversity predictions from https://github.com/gjearevoll/BioDivMapping.
 
-For now (testing phase), soil properties and canopy height for Trøndelag region is provided.
+For now (testing phase), soil properties, canopy height and land evaporation are provided for the Trøndelag region.
+
+All scripts clip to the same Trøndelag boundary, fetched at runtime from [robhop/fylker-og-kommuner](https://github.com/robhop/fylker-og-kommuner) (see `boundary.py`). Progress is logged with timestamps; long steps log elapsed and remaining time.
 
 ## Overview
 
@@ -20,11 +22,14 @@ $ uv sync
 
 ## Soilgrids
 
-Run as
+Without arguments, the script only fetches mean pH at 0-5cm. To produce all layers in the table below, run
 
 ```sh
-$ uv run soilgrids_trondelag.py
+$ uv run soilgrids_trondelag.py --variable bdod cec cfvo clay nitrogen ocd phh2o sand silt soc --depth 0-5cm
+$ uv run soilgrids_trondelag.py --variable ocs --depth 0-30cm
 ```
+
+Organic carbon stock (`ocs`) only exists for 0-30cm, hence the second command. Other depths (`5-15cm`, `15-30cm`, `30-60cm`, `60-100cm`, `100-200cm`) and `--stat uncertainty` are also available; see `uv run soilgrids_trondelag.py --help`.
 
 This generates the following files (in `soilgrids_trondelag_output`)
 
@@ -60,7 +65,7 @@ $ uv run canopy_trondelag_local.py --tile-dir canopy_tiles
 
 This generates the file `canopy_trondelag_output/canopy_height_trondelag_10m.tif`
 
-You can also use `canopy_trondelag.py` which runs on the (remotely) hosted global raster, but it's very slow to avoid being rate limited.
+You can also use `uv run canopy_trondelag.py`, which reads the remotely hosted global raster and writes the same file, but it's very slow to avoid being rate limited.
 
 ## CCI Land Evaporation
 
@@ -124,12 +129,19 @@ Where files contain the following variables
 | `Ep_trondelag_mean.tif` | Potential evaporation | mm/yr |
 | `Es_trondelag_mean.tif` | Snow sublimation | mm/yr |
 | `Et_trondelag_mean.tif` | Transpiration | mm/yr |
+| `Ew_trondelag_mean.tif` | Open-water evaporation | mm/yr |
 | `H_trondelag_mean.tif` | Sensible heat flux | W/m2 |
 | `S_trondelag_mean.tif` | Evaporative stress | - |
 | `SMrz_trondelag_mean.tif` | Root-zone soil moisture | m3/m3 |
 | `SMs_trondelag_mean.tif` | Surface soil moisture | m3/m3 |
 
-Variables are averaged over the yearly values from 1980 to 2025.
+Variables are averaged over the yearly values from 1980 to 2025. Output stays on the product's 0.1° grid in EPSG:4326 (the SoilGrids and canopy outputs are in EPSG:25833).
+
+To process a single variable, run
+
+```sh
+$ uv run evaporation.py --input-dir data/cci-evaporation/yearly/S --var S -o S_trondelag_mean.tif
+```
 
 ## Contact
 
