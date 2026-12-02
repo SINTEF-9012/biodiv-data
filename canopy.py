@@ -21,7 +21,6 @@ import time
 from collections.abc import Callable
 
 import geopandas as gpd
-import numpy as np
 import rasterio
 from rasterio.io import DatasetReader
 from rasterio.mask import mask
