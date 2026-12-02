@@ -9,9 +9,14 @@ wheels/
 # Virtual environments
 .venv
 
-# Data
-canopy_tiles/
-*_output/
+# Data (see paths.py)
+input/
+work/
+output/
 *.nc
 *.tiff
 *.tif
+
+# Mac
+**/.DS_Store
+

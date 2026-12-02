@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 #
 # Run evaporation.py for every ESA CCI Land Evaporation variable
-# directory, producing one Trøndelag-clipped, time-averaged GeoTIFF per
-# variable.
+# directory, producing one area-clipped, time-averaged GeoTIFF per variable.
 #
 # Usage:
-#   ./run_all_trondelag.sh [base_dir] [out_dir]
+#   ./evaporation.sh --trondelag | --norway [base_dir] [out_dir]
 #
 #   base_dir  Parent folder containing the per-variable subfolders
-#             (default: data/cci-evaporation/yearly)
+#             (default: input/evaporation/yearly)
 #   out_dir   Where to write the output GeoTIFFs
-#             (default: output/trondelag)
+#             (default: output/evaporation_<area>)
 #
 # Continues past failures (e.g. a missing directory, or a variable name
 # that doesn't match the NetCDF variable inside its files) and prints a
@@ -19,15 +18,24 @@
 
 set -uo pipefail
 
-BASE_DIR="${1:-data/cci-evaporation/yearly}"
-OUT_DIR="${2:-output/cci-evaporation/trondelag}"
+case "${1:-}" in
+    --trondelag | --norway) AREA_FLAG="$1" ;;
+    *)
+        echo "Usage: $0 --trondelag | --norway [base_dir] [out_dir]" >&2
+        exit 1
+        ;;
+esac
+AREA="${AREA_FLAG#--}"
+
+BASE_DIR="${2:-input/evaporation/yearly}"
+OUT_DIR="${3:-output/evaporation_${AREA}}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PYTHON_SCRIPT="${SCRIPT_DIR}/evaporation.py"
 
 VARS=(E Eb Ec Ei Ep Es Et Ew H S SMrz SMs)
 
 if [[ ! -f "$PYTHON_SCRIPT" ]]; then
-    echo "Error: could not find ${PYTHON_SCRIPT}.py next to this script (looked in ${SCRIPT_DIR})." >&2
+    echo "Error: could not find ${PYTHON_SCRIPT}." >&2
     exit 1
 fi
 
@@ -47,9 +55,9 @@ for var in "${VARS[@]}"; do
         continue
     fi
 
-    out_path="${OUT_DIR%/}/${var}_trondelag_mean.tif"
+    out_path="${OUT_DIR%/}/${var}_${AREA}_mean.tif"
 
-    if uv run "$PYTHON_SCRIPT" "$dir" --var "$var" -o "$out_path"; then
+    if uv run "$PYTHON_SCRIPT" "$AREA_FLAG" --input-dir "$dir" --var "$var" -o "$out_path"; then
         echo "  -> wrote ${out_path}"
     else
         echo "  !! FAILED for ${var}"
