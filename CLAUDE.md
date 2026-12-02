@@ -17,6 +17,7 @@
 - Use `uv` for package and environment management.
 - Follow docstrings style from Scipy/Numpy
 - Do not use positional command line arguments. Always be explicit.
+- Follow PEP 484 for (static) typing. Use MyPy for checking.
 
 ## Other Fun Rules
 
