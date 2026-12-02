@@ -50,6 +50,7 @@ from rasterio.warp import Resampling, calculate_default_transform, reproject
 from shapely.geometry import mapping
 
 from boundary import get_trondelag_boundary
+from progress import heartbeat, log_progress
 
 logger = logging.getLogger(__name__)
 
@@ -93,13 +94,13 @@ def clip_soilgrids_layer(
         boundary_native = boundary_wgs84.to_crs(src.crs)
         geoms = [mapping(boundary_native.geometry.iloc[0])]
 
-        logger.info("Reading + clipping (windowed read over the network)")
         last_exc = None
         for attempt in range(1, 4):
             try:
-                clipped, clipped_transform = mask(
-                    src, geoms, crop=True, all_touched=True
-                )
+                with heartbeat(logger, f"Reading + clipping {variable} {depth}"):
+                    clipped, clipped_transform = mask(
+                        src, geoms, crop=True, all_touched=True
+                    )
                 last_exc = None
                 break
             except Exception as exc:
@@ -199,6 +200,9 @@ def main():
     boundary = get_trondelag_boundary()
 
     outputs = []
+    total = len(args.variable) * len(args.depth)
+    done = 0
+    start = time.monotonic()
     for variable in args.variable:
         for depth in args.depth:
             try:
@@ -213,6 +217,8 @@ def main():
                 outputs.append(out_path)
             except Exception:
                 logger.exception("FAILED for %s %s %s", variable, depth, args.stat)
+            done += 1
+            log_progress(logger, "Layers", done, total, start)
 
     logger.info("Done. %d file(s) written", len(outputs))
     for p in outputs:
