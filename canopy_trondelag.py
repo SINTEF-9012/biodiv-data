@@ -23,6 +23,7 @@ from rasterio.mask import mask
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 
 from boundary import get_trondelag_boundary
+from progress import heartbeat
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +158,8 @@ def main():
     with rasterio.Env(**GDAL_HTTP_ENV):
         src = open_remote_vrt()
         logger.info("Clipping to Trøndelag and reprojecting to %s", OUTPUT_CRS)
-        result_path = clip_and_reproject(src, boundary, out_path)
+        with heartbeat(logger, "Remote read + clip + reproject"):
+            result_path = clip_and_reproject(src, boundary, out_path)
         src.close()
 
     logger.info("Done. Wrote %s", result_path)
