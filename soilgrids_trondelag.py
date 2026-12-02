@@ -39,7 +39,6 @@ Stats:  mean, uncertainty (Q0.05/Q0.5/Q0.95 also exist for some products)
 """
 
 import argparse
-import json
 import os
 import sys
 import time
@@ -47,10 +46,11 @@ import traceback
 
 import geopandas as gpd
 import rasterio
-import requests
 from rasterio.mask import mask
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 from shapely.geometry import mapping
+
+from boundary import get_trondelag_boundary
 
 # GDAL tuning for faster/more reliable remote COG/VRT reads over /vsicurl/.
 os.environ.setdefault("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
@@ -72,47 +72,6 @@ os.environ.setdefault(
 SOILGRIDS_BASE = "https://files.isric.org/soilgrids/latest/data"
 # SoilGrids' native CRS: Interrupted Goode Homolosine
 HOMOLOSINE_PROJ4 = "+proj=igh +lat_0=0 +lon_0=0 +datum=WGS84 +units=m +no_defs"
-
-# Maintained, regularly-updated boundary file that already reflects Norway's 2020
-# regional reform (i.e. contains "Trøndelag", not the old "Nord-/Sør-Trøndelag" split).
-BOUNDARY_URL = (
-    "https://raw.githubusercontent.com/robhop/fylker-og-kommuner/main/Fylker-M.geojson"
-)
-
-
-def get_trondelag_boundary() -> gpd.GeoDataFrame:
-    """Download Norwegian county boundaries and return only Trøndelag, dissolved to one polygon."""
-    print(f"Fetching county boundaries from {BOUNDARY_URL} ...")
-    resp = requests.get(BOUNDARY_URL, timeout=60)
-    resp.raise_for_status()
-    gdf = gpd.GeoDataFrame.from_features(json.loads(resp.text)["features"])
-
-    # The source file may set CRS via a top-level "crs" member; geojson spec default is EPSG:4326.
-    if gdf.crs is None:
-        gdf = gdf.set_crs(4326)
-
-    # Column holding the county name can vary; try common candidates.
-    name_col = None
-    for candidate in ("navn", "name", "fylkesnavn", "NAVN"):
-        if candidate in gdf.columns:
-            name_col = candidate
-            break
-    if name_col is None:
-        raise RuntimeError(
-            f"Could not find a name column in boundary file. Columns: {list(gdf.columns)}"
-        )
-
-    trondelag = gdf[
-        gdf[name_col].str.contains("Trøndelag", case=False, na=False)
-    ].copy()
-    if trondelag.empty:
-        raise RuntimeError("No feature matching 'Trøndelag' found in boundary source.")
-
-    # Source polygons can contain minor topology issues; repair before dissolving.
-    trondelag["geometry"] = trondelag.geometry.buffer(0)
-    trondelag = trondelag.dissolve().reset_index(drop=True)
-    print(f"Found Trøndelag boundary with {len(trondelag)} polygon feature(s).")
-    return trondelag
 
 
 def clip_soilgrids_layer(

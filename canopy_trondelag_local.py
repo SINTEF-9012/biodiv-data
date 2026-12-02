@@ -15,15 +15,15 @@ Usage:
 
 import argparse
 import glob
-import io
 import os
 
 import geopandas as gpd
 import rasterio
-import requests
 from rasterio.mask import mask
 from rasterio.merge import merge
 from rasterio.warp import Resampling, calculate_default_transform, reproject
+
+from boundary import get_trondelag_boundary
 
 OUTPUT_CRS = "EPSG:25833"  # ETRS89 / UTM zone 33N — Norway standard
 DEFAULT_OUTPUT = os.path.join(
@@ -32,32 +32,6 @@ DEFAULT_OUTPUT = os.path.join(
 
 # Accept the usual raster tile extensions
 TILE_GLOB_PATTERNS = ("*.tif", "*.tiff", "*.TIF", "*.TIFF")
-
-
-def get_trondelag_boundary() -> gpd.GeoDataFrame:
-    """Fetch an up-to-date Trøndelag county boundary (post-2020 Norwegian
-    regional reform — old GADM Norway files with 'Nord-/Sør-Trøndelag' won't
-    match), dissolved to a single polygon in EPSG:4326."""
-    url = (
-        "https://raw.githubusercontent.com/robhop/fylker-og-kommuner-2020/"
-        "master/Fylker-M.geojson"
-    )
-    resp = requests.get(url, timeout=60)
-    resp.raise_for_status()
-    gdf = gpd.read_file(io.BytesIO(resp.content))
-
-    name_col = "fylkesnavn" if "fylkesnavn" in gdf.columns else gdf.columns[0]
-    trondelag = gdf[
-        gdf[name_col].str.contains("Trøndelag", case=False, na=False)
-    ].copy()
-    if trondelag.empty:
-        raise RuntimeError("No feature matching 'Trøndelag' found in boundary source.")
-
-    trondelag["geometry"] = trondelag.geometry.buffer(0)
-    trondelag = trondelag.dissolve().reset_index(drop=True)
-    if trondelag.crs is None:
-        trondelag = trondelag.set_crs("EPSG:4326")
-    return trondelag
 
 
 def find_tiles(folder: str) -> list[str]:

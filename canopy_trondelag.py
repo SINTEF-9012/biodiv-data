@@ -12,16 +12,16 @@ virtual filesystem and do a windowed read + mask, so only the tiles that
 actually intersect Trøndelag get pulled over the wire.
 """
 
-import io
 import os
 import time
 
 import geopandas as gpd
 import numpy as np
 import rasterio
-import requests
 from rasterio.mask import mask
 from rasterio.warp import Resampling, calculate_default_transform, reproject
+
+from boundary import get_trondelag_boundary
 
 # libdrive (Nextcloud share links) rate-limits aggressively — a windowed read
 # over Trøndelag touches ~15-20 underlying COG tiles, each needing several
@@ -46,34 +46,6 @@ VRT_URL = f"{LIBDRIVE_SHARE}?path=%2F&files={VRT_FILENAME}"
 
 OUTPUT_CRS = "EPSG:25833"  # ETRS89 / UTM zone 33N — Norway standard
 OUTPUT_DIR = "canopy_trondelag_output"
-
-
-def get_trondelag_boundary() -> gpd.GeoDataFrame:
-    """Fetch an up-to-date Trøndelag county boundary (post-2020 Norwegian
-    regional reform — old GADM Norway files with 'Nord-/Sør-Trøndelag' won't
-    match), dissolved to a single polygon in EPSG:4326."""
-    # Maintained source of current Norwegian fylke boundaries
-    url = (
-        "https://raw.githubusercontent.com/robhop/fylker-og-kommuner-2020/"
-        "master/Fylker-M.geojson"
-    )
-    resp = requests.get(url, timeout=60)
-    resp.raise_for_status()
-    gdf = gpd.read_file(io.BytesIO(resp.content))
-
-    name_col = "fylkesnavn" if "fylkesnavn" in gdf.columns else gdf.columns[0]
-    trondelag = gdf[
-        gdf[name_col].str.contains("Trøndelag", case=False, na=False)
-    ].copy()
-    if trondelag.empty:
-        raise RuntimeError("No feature matching 'Trøndelag' found in boundary source.")
-
-    # Source polygons can contain minor topology issues; repair before dissolving.
-    trondelag["geometry"] = trondelag.geometry.buffer(0)
-    trondelag = trondelag.dissolve().reset_index(drop=True)
-    if trondelag.crs is None:
-        trondelag = trondelag.set_crs("EPSG:4326")
-    return trondelag
 
 
 def open_remote_vrt():

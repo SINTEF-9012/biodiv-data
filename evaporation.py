@@ -19,39 +19,14 @@ Usage:
 
 import argparse
 import glob
-import io
 import os
 
 import geopandas as gpd
 import numpy as np
-import requests
 import rioxarray  # noqa: F401 -- registers the .rio accessor on xarray objects
 import xarray as xr
 
-
-def get_trondelag_boundary() -> gpd.GeoDataFrame:
-    """Fetch an up-to-date Trøndelag county boundary (post-2020 Norwegian
-    regional reform), dissolved to a single polygon in EPSG:4326."""
-    url = (
-        "https://raw.githubusercontent.com/robhop/fylker-og-kommuner-2020/"
-        "master/Fylker-M.geojson"
-    )
-    resp = requests.get(url, timeout=60)
-    resp.raise_for_status()
-    gdf = gpd.read_file(io.BytesIO(resp.content))
-
-    name_col = "fylkesnavn" if "fylkesnavn" in gdf.columns else gdf.columns[0]
-    trondelag = gdf[
-        gdf[name_col].str.contains("Trøndelag", case=False, na=False)
-    ].copy()
-    if trondelag.empty:
-        raise RuntimeError("No feature matching 'Trøndelag' found in boundary source.")
-
-    trondelag["geometry"] = trondelag.geometry.buffer(0)
-    trondelag = trondelag.dissolve().reset_index(drop=True)
-    if trondelag.crs is None:
-        trondelag = trondelag.set_crs("EPSG:4326")
-    return trondelag
+from boundary import get_trondelag_boundary
 
 
 def find_files(folder: str, pattern: str) -> list[str]:
