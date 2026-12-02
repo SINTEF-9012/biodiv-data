@@ -39,10 +39,9 @@ Stats:  mean, uncertainty (Q0.05/Q0.5/Q0.95 also exist for some products)
 """
 
 import argparse
+import logging
 import os
-import sys
 import time
-import traceback
 
 import geopandas as gpd
 import rasterio
@@ -51,6 +50,8 @@ from rasterio.warp import Resampling, calculate_default_transform, reproject
 from shapely.geometry import mapping
 
 from boundary import get_trondelag_boundary
+
+logger = logging.getLogger(__name__)
 
 # GDAL tuning for faster/more reliable remote COG/VRT reads over /vsicurl/.
 os.environ.setdefault("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
@@ -86,13 +87,13 @@ def clip_soilgrids_layer(
     vrt_url = f"{SOILGRIDS_BASE}/{variable}/{variable}_{depth}_{stat}.vrt"
     src_path = f"/vsicurl/{vrt_url}"
 
-    print(f"\nOpening remote layer: {vrt_url}")
+    logger.info("Opening remote layer: %s", vrt_url)
     with rasterio.open(src_path) as src:
         # Reproject boundary into the raster's native CRS (Homolosine) for the mask.
         boundary_native = boundary_wgs84.to_crs(src.crs)
         geoms = [mapping(boundary_native.geometry.iloc[0])]
 
-        print("Reading + clipping (windowed read over the network)...")
+        logger.info("Reading + clipping (windowed read over the network)")
         last_exc = None
         for attempt in range(1, 4):
             try:
@@ -103,10 +104,7 @@ def clip_soilgrids_layer(
                 break
             except Exception as exc:
                 last_exc = exc
-                print(
-                    f"  Read attempt {attempt}/3 failed ({exc}); retrying...",
-                    file=sys.stderr,
-                )
+                logger.warning("Read attempt %d/3 failed (%s); retrying", attempt, exc)
                 time.sleep(3 * attempt)
         if last_exc is not None:
             raise last_exc
@@ -129,7 +127,7 @@ def clip_soilgrids_layer(
         out_path = os.path.join(out_dir, f"{base_name}_homolosine.tif")
         with rasterio.open(out_path, "w", **clipped_meta) as dst:
             dst.write(clipped)
-        print(f"Saved: {out_path}")
+        logger.info("Saved: %s", out_path)
         return out_path
 
     # Reproject clipped array to EPSG:25833 (ETRS89 / UTM zone 33N), standard for Norway.
@@ -158,7 +156,7 @@ def clip_soilgrids_layer(
                 dst_crs=dst_crs,
                 resampling=Resampling.bilinear,
             )
-    print(f"Saved: {out_path}")
+    logger.info("Saved: %s", out_path)
     return out_path
 
 
@@ -193,6 +191,10 @@ def main():
         help="Keep native Homolosine CRS instead of reprojecting to UTM 33N",
     )
     args = parser.parse_args()
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
 
     boundary = get_trondelag_boundary()
 
@@ -210,12 +212,11 @@ def main():
                 )
                 outputs.append(out_path)
             except Exception:
-                print(f"FAILED for {variable} {depth} {args.stat}:", file=sys.stderr)
-                traceback.print_exc()
+                logger.exception("FAILED for %s %s %s", variable, depth, args.stat)
 
-    print("\nDone. Files written:")
+    logger.info("Done. %d file(s) written", len(outputs))
     for p in outputs:
-        print(f"  {p}")
+        logger.info("  %s", p)
 
 
 if __name__ == "__main__":
