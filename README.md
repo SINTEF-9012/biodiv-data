@@ -6,6 +6,23 @@ For now (testing phase), soil properties, canopy height and land evaporation are
 
 Every script takes a coverage area flag, `--trondelag` (Trøndelag county) or `--norway` (mainland Norway, without Svalbard and Jan Mayen). The area appears in output folder and file names, shown as `<area>` below. Boundaries are fetched at runtime from [robhop/fylker-og-kommuner](https://github.com/robhop/fylker-og-kommuner) (see `boundary.py`). Progress is logged with timestamps; long steps log elapsed and remaining time.
 
+## Directory layout
+
+Run all commands from the root of this repository. Data lives in three folders (all ignored by git; see `paths.py`):
+
+```
+input/                 downloaded source data
+├── canopy/            ETH canopy height tiles
+└── evaporation/       CCI evaporation NetCDF files
+work/                  temporary files (e.g. canopy/ mosaic and clip)
+output/                final GeoTIFFs, one folder per dataset and area
+├── canopy_<area>/
+├── evaporation_<area>/
+└── soilgrids_<area>/
+```
+
+SoilGrids is read remotely, so it has no input folder.
+
 ## Overview
 
 - SoilGrids ([Website](https://isric.org/explore/soilgrids), [Viewer](https://soilgrids.org), [Paper 1](https://doi.org/10.5194/soil-7-217-2021), [Paper 2](https://doi.org/10.1016/j.iswcr.2022.08.001), [Paper 3](https://doi.org/10.5194/essd-2024-14), [Data Help](https://docs.isric.org/globaldata/soilgrids/), [Data](https://files.isric.org/soilgrids/latest/data/))
@@ -31,7 +48,7 @@ $ uv run soilgrids.py --trondelag --variable ocs --depth 0-30cm
 
 Organic carbon stock (`ocs`) only exists for 0-30cm, hence the second command. Other depths (`5-15cm`, `15-30cm`, `30-60cm`, `60-100cm`, `100-200cm`) and `--stat uncertainty` are also available; see `uv run soilgrids.py --help`. Use `--norway` instead for mainland Norway.
 
-This generates the following files (in `soilgrids_<area>_output`)
+This generates the following files (in `output/soilgrids_<area>`)
 
 | File | Variable | Unit | Depth |
 | ---- | ---- | ---- | ---- |
@@ -51,7 +68,7 @@ See also https://docs.isric.org/globaldata/soilgrids/SoilGrids_faqs_01.html#sec-
 
 ## ETH Canopy Height
 
-First, download the tiles covering the area into `canopy_tiles/` (6 tiles for Trøndelag, 23 for mainland Norway; `uv run canopy_tiles.py --norway` lists them)
+First, download the tiles covering the area into `input/canopy/` (6 tiles for Trøndelag, 23 for mainland Norway; `uv run canopy_tiles.py --norway` lists them)
 
 ```sh
 $ ./canopy_download_tiles.sh --trondelag
@@ -60,10 +77,10 @@ $ ./canopy_download_tiles.sh --trondelag
 Then clip to the area boundary
 
 ```sh
-$ uv run canopy_local.py --trondelag --tile-dir canopy_tiles
+$ uv run canopy_local.py --trondelag
 ```
 
-This generates the file `canopy_<area>_output/canopy_height_<area>_10m.tif`
+This generates the file `output/canopy_<area>/canopy_height_<area>_10m.tif`. Temporary mosaic and clip files go to `work/canopy/` and are removed at the end.
 
 Mainland Norway at 10m is large (several GB) and the clip and reproject currently run in memory, so a `--norway` run may need a lot of RAM.
 
@@ -76,25 +93,24 @@ This is a pre-production dataset and not publicly available yet. We will update 
 First, download files from the FTP server into the following directory structure
 
 ```sh
-$ tree -L 3 data
-data
-└── cci-evaporation
-    └── yearly
-        ├── E
-        ├── Eb
-        ├── Ec
-        ├── Ei
-        ├── Ep
-        ├── Es
-        ├── Et
-        ├── Ew
-        ├── H
-        ├── S
-        ├── SMrz
-        └── SMs
+$ tree -L 3 input/evaporation
+input/evaporation
+└── yearly
+    ├── E
+    ├── Eb
+    ├── Ec
+    ├── Ei
+    ├── Ep
+    ├── Es
+    ├── Et
+    ├── Ew
+    ├── H
+    ├── S
+    ├── SMrz
+    └── SMs
 ```
 
-Then, from the root of this repository, run
+Then run
 
 ```sh
 $ ./evaporation.sh --trondelag
@@ -103,21 +119,20 @@ $ ./evaporation.sh --trondelag
 This will produce the following structure
 
 ```sh
-$ tree -L 3 output/cci-evaporation
-output/cci-evaporation
-└── <area>
-    ├── E_<area>_mean.tif
-    ├── Eb_<area>_mean.tif
-    ├── Ec_<area>_mean.tif
-    ├── Ei_<area>_mean.tif
-    ├── Ep_<area>_mean.tif
-    ├── Es_<area>_mean.tif
-    ├── Et_<area>_mean.tif
-    ├── Ew_<area>_mean.tif
-    ├── H_<area>_mean.tif
-    ├── S_<area>_mean.tif
-    ├── SMrz_<area>_mean.tif
-    └── SMs_<area>_mean.tif
+$ tree -L 2 output/evaporation_<area>
+output/evaporation_<area>
+├── E_<area>_mean.tif
+├── Eb_<area>_mean.tif
+├── Ec_<area>_mean.tif
+├── Ei_<area>_mean.tif
+├── Ep_<area>_mean.tif
+├── Es_<area>_mean.tif
+├── Et_<area>_mean.tif
+├── Ew_<area>_mean.tif
+├── H_<area>_mean.tif
+├── S_<area>_mean.tif
+├── SMrz_<area>_mean.tif
+└── SMs_<area>_mean.tif
 ```
 
 Where files contain the following variables
@@ -142,7 +157,7 @@ Variables are averaged over the yearly values from 1980 to 2025. Output stays on
 To process a single variable, run
 
 ```sh
-$ uv run evaporation.py --trondelag --input-dir data/cci-evaporation/yearly/S --var S -o S_trondelag_mean.tif
+$ uv run evaporation.py --trondelag --input-dir input/evaporation/yearly/S --var S
 ```
 
 ## Development
