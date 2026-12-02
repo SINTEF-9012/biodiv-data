@@ -19,6 +19,7 @@ Usage:
 
 import argparse
 import glob
+import logging
 import os
 
 import geopandas as gpd
@@ -27,6 +28,8 @@ import rioxarray  # noqa: F401 -- registers the .rio accessor on xarray objects
 import xarray as xr
 
 from boundary import get_trondelag_boundary
+
+logger = logging.getLogger(__name__)
 
 
 def find_files(folder: str, pattern: str) -> list[str]:
@@ -46,7 +49,11 @@ def stack_and_average(files: list[str], data_var: str) -> xr.DataArray:
     decodes each to an absolute date before combining, so the years line up
     even though the raw time units differ per file."""
     ds = xr.open_mfdataset(files, combine="by_coords")
-    print(f"Stacked {ds.sizes['time']} timesteps: {[str(t) for t in ds.time.values]}")
+    logger.info(
+        "Stacked %d timesteps: %s",
+        ds.sizes["time"],
+        [str(t) for t in ds.time.values],
+    )
 
     if data_var not in ds.data_vars:
         raise RuntimeError(
@@ -95,31 +102,35 @@ def main():
         help="Glob pattern for input files (default: '<var>_*_ESA_CCI_E_v0.2_YR.nc')",
     )
     args = parser.parse_args()
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
 
     pattern = args.pattern or f"{args.var}_*_ESA_CCI_E_v0.2_YR.nc"
     output = args.output or f"{args.var}_trondelag_mean.tif"
 
-    print(f"Globbing {pattern!r} in {args.input_dir!r}...")
+    logger.info("Globbing %r in %r", pattern, args.input_dir)
     files = find_files(args.input_dir, pattern)
-    print(f"Found {len(files)} file(s).")
+    logger.info("Found %d file(s)", len(files))
 
-    print("Fetching Trøndelag boundary...")
     boundary = get_trondelag_boundary()
 
-    print("Stacking and averaging over time...")
+    logger.info("Stacking and averaging over time")
     mean_da = stack_and_average(files, args.var)
 
-    print("Clipping to Trøndelag...")
+    logger.info("Clipping to Trøndelag")
     clipped = clip_to_trondelag(mean_da, boundary)
 
-    print(f"Writing {output}...")
+    logger.info("Writing %s", output)
     clipped.rio.to_raster(output, compress="deflate")
 
-    print("\nDone. File written:")
-    print(f"  {output}")
-    print(
-        f"  shape: {clipped.shape}, "
-        f"value range: {float(clipped.min()):.4f} to {float(clipped.max()):.4f}"
+    logger.info(
+        "Done. Wrote %s (shape %s, value range %.4f to %.4f)",
+        output,
+        clipped.shape,
+        float(clipped.min()),
+        float(clipped.max()),
     )
 
 
