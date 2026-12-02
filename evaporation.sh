@@ -5,12 +5,12 @@
 # variable.
 #
 # Usage:
-#   ./run_all_trondelag.sh [base_dir] [out_dir]
+#   ./evaporation.sh [base_dir] [out_dir]
 #
 #   base_dir  Parent folder containing the per-variable subfolders
 #             (default: data/cci-evaporation/yearly)
 #   out_dir   Where to write the output GeoTIFFs
-#             (default: output/trondelag)
+#             (default: output/cci-evaporation/trondelag)
 #
 # Continues past failures (e.g. a missing directory, or a variable name
 # that doesn't match the NetCDF variable inside its files) and prints a
@@ -27,7 +27,7 @@ PYTHON_SCRIPT="${SCRIPT_DIR}/evaporation.py"
 VARS=(E Eb Ec Ei Ep Es Et Ew H S SMrz SMs)
 
 if [[ ! -f "$PYTHON_SCRIPT" ]]; then
-    echo "Error: could not find ${PYTHON_SCRIPT}.py next to this script (looked in ${SCRIPT_DIR})." >&2
+    echo "Error: could not find ${PYTHON_SCRIPT}." >&2
     exit 1
 fi
 
