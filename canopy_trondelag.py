@@ -45,7 +45,7 @@ VRT_FILENAME = "ETH_GlobalCanopyHeight_10m_2020_mosaic_Map.vrt"
 VRT_URL = f"{LIBDRIVE_SHARE}?path=%2F&files={VRT_FILENAME}"
 
 OUTPUT_CRS = "EPSG:25833"  # ETRS89 / UTM zone 33N — Norway standard
-OUTPUT_DIR = "soilgrids_trondelag_output"
+OUTPUT_DIR = "canopy_trondelag_output"
 
 
 def get_trondelag_boundary() -> gpd.GeoDataFrame:
