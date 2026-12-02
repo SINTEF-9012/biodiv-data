@@ -13,11 +13,13 @@ Evaporation Consortium product.
 
 The time mean is cropped to the area's bounding box, cached in
 work/evaporation/ and warped onto the EPSG:25833 grid (see grid.py). The
-source is ~0.1 degree (several km), so 10 m output is not offered.
+source is ~0.1 degree (several km), so 10 m output is not offered. With
+--native, the mean is only clipped, keeping the 0.1 degree EPSG:4326 grid.
 
 Usage:
     uv run evaporation.py --trondelag --var S
     uv run evaporation.py --norway --var S --resolution 100
+    uv run evaporation.py --trondelag --var S --native
 """
 
 import argparse
@@ -32,7 +34,7 @@ import rioxarray  # noqa: F401 -- registers the .rio accessor on xarray objects
 import xarray as xr
 
 from boundary import add_area_argument, get_boundary
-from grid import add_resolution_argument, make_grid, warp_to_grid
+from grid import add_resolution_argument, make_grid, resolution_tag, write_output
 from paths import input_dir, output_dir, work_dir
 
 logger = logging.getLogger(__name__)
@@ -167,7 +169,7 @@ def main() -> None:
         "--output",
         default=None,
         help="Output GeoTIFF path "
-        "(default: output/evaporation_<area>/<var>_mean_<area>_<resolution>m.tif)",
+        "(default: output/evaporation_<area>/<var>_mean_<area>_<res>m|native.tif)",
     )
     parser.add_argument(
         "--pattern",
@@ -186,7 +188,7 @@ def main() -> None:
     )
     output = args.output or os.path.join(
         output_dir("evaporation", args.area),
-        f"{args.var}_mean_{args.area}_{args.resolution}m.tif",
+        f"{args.var}_mean_{args.area}_{resolution_tag(args)}.tif",
     )
     out_dir = os.path.dirname(output)
     if out_dir:
@@ -199,7 +201,7 @@ def main() -> None:
     logger.info("Found %d file(s)", len(files))
 
     boundary = get_boundary(args.area)
-    grid = make_grid(boundary, args.resolution)
+    grid = None if args.native else make_grid(boundary, args.resolution)
 
     logger.info("Stacking and averaging over time")
     mean_da = stack_and_average(files, args.var)
@@ -211,7 +213,7 @@ def main() -> None:
     crop_to_area(mean_da, boundary, cropped_path)
 
     with rasterio.open(cropped_path) as src:
-        warp_to_grid(src, output, grid, boundary, SOURCE_RESOLUTION)
+        write_output(src, output, grid, boundary, SOURCE_RESOLUTION)
         with rasterio.open(output) as out:
             data = out.read(1, masked=True)
     logger.info(

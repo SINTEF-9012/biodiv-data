@@ -4,6 +4,9 @@ For a given area and resolution, the grid is the area's bounding box in
 EPSG:25833, extended outward to whole multiples of the resolution. Every
 dataset written for the same area and resolution therefore has the same size,
 pixel positions and corners, so the files can be stacked directly.
+
+With ``--native`` instead, a source is only clipped to the area, keeping its
+own CRS and pixel grid without any resampling.
 """
 
 import argparse
@@ -20,7 +23,7 @@ from rasterio.enums import Resampling
 from rasterio.features import geometry_mask
 from rasterio.io import DatasetReader
 from rasterio.vrt import WarpedVRT
-from rasterio.windows import Window
+from rasterio.windows import Window, from_bounds
 
 from progress import format_duration, log_progress
 
@@ -56,17 +59,21 @@ class Grid:
 def add_resolution_argument(
     parser: argparse.ArgumentParser, allowed: tuple[int, ...] = RESOLUTIONS
 ) -> None:
-    """Add the ``--resolution`` flag (stored as ``args.resolution``).
+    """Add ``--resolution`` and the mutually exclusive ``--native`` flag.
+
+    The values are stored as ``args.resolution`` (int) and ``args.native``
+    (bool).
 
     Parameters
     ----------
     parser : argparse.ArgumentParser
-        Parser to add the flag to.
+        Parser to add the flags to.
     allowed : tuple of int, optional
         Resolutions this script accepts, in metres. Default is all of
         ``RESOLUTIONS``; coarse datasets leave out 10 m.
     """
-    parser.add_argument(
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
         "--resolution",
         type=int,
         choices=allowed,
@@ -74,6 +81,27 @@ def add_resolution_argument(
         help="Output pixel size in metres on the EPSG:25833 grid "
         "(default: %(default)s)",
     )
+    group.add_argument(
+        "--native",
+        action="store_true",
+        help="Don't reproject: clip to the area in the source's own CRS and grid",
+    )
+
+
+def resolution_tag(args: argparse.Namespace) -> str:
+    """Return the resolution part of output file names.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments with ``resolution`` and ``native``.
+
+    Returns
+    -------
+    str
+        ``"native"`` with ``--native``, otherwise e.g. ``"1000m"``.
+    """
+    return "native" if args.native else f"{args.resolution}m"
 
 
 def make_grid(boundary_wgs84: gpd.GeoDataFrame, resolution: int) -> Grid:
@@ -112,6 +140,100 @@ def make_grid(boundary_wgs84: gpd.GeoDataFrame, resolution: int) -> Grid:
     return Grid(transform, int(width), int(height), resolution)
 
 
+def _profile(
+    crs: object, transform: Affine, width: int, height: int, dtype: str, nodata: float
+) -> dict[str, object]:
+    """Return the GeoTIFF profile used for all outputs.
+
+    Parameters
+    ----------
+    crs : object
+        Output CRS (anything rasterio accepts).
+    transform : affine.Affine
+        Output transform.
+    width, height : int
+        Output size in pixels.
+    dtype : str
+        Output data type.
+    nodata : float
+        Nodata value.
+
+    Returns
+    -------
+    dict
+        Keyword arguments for ``rasterio.open(..., "w")``.
+    """
+    return {
+        "driver": "GTiff",
+        "crs": crs,
+        "transform": transform,
+        "width": width,
+        "height": height,
+        "count": 1,
+        "dtype": dtype,
+        "nodata": nodata,
+        "tiled": True,
+        "blockxsize": 512,
+        "blockysize": 512,
+        "compress": "deflate",
+        "predictor": 3 if np.dtype(dtype).kind == "f" else 2,
+        "BIGTIFF": "IF_SAFER",
+    }
+
+
+def _copy_masked_blocks(
+    reader: DatasetReader | WarpedVRT,
+    dst: DatasetReader,
+    geoms: list[object],
+    offset: tuple[int, int] = (0, 0),
+) -> None:
+    """Copy a reader into an open output block by block, masking the area.
+
+    Parameters
+    ----------
+    reader : rasterio.io.DatasetReader or rasterio.vrt.WarpedVRT
+        Source to read; its window at ``offset`` lines up with ``dst``.
+    dst : rasterio.io.DatasetWriter
+        Open output; its size, transform and nodata drive the copy.
+    geoms : list of shapely geometries
+        Area boundary in the output CRS; pixels whose centre is outside
+        become nodata.
+    offset : tuple of int, optional
+        ``(col, row)`` of the output's top-left pixel in ``reader``.
+    """
+    windows = [
+        Window(
+            col,
+            row,
+            min(BLOCK_SIZE, dst.width - col),
+            min(BLOCK_SIZE, dst.height - row),
+        )
+        for row in range(0, dst.height, BLOCK_SIZE)
+        for col in range(0, dst.width, BLOCK_SIZE)
+    ]
+    start = time.monotonic()
+    last_log = start
+    for i, window in enumerate(windows, start=1):
+        src_window = Window(
+            window.col_off + offset[0],
+            window.row_off + offset[1],
+            window.width,
+            window.height,
+        )
+        data = reader.read(1, window=src_window, boundless=True, fill_value=dst.nodata)
+        outside = geometry_mask(
+            geoms,
+            out_shape=data.shape,
+            transform=rasterio.windows.transform(window, dst.transform),
+        )
+        data[outside] = dst.nodata
+        dst.write(data, 1, window=window)
+        now = time.monotonic()
+        if now - last_log >= LOG_INTERVAL or i == len(windows):
+            log_progress(logger, "Blocks", i, len(windows), start)
+            last_log = now
+
+
 def warp_to_grid(
     src: DatasetReader,
     out_path: str,
@@ -148,7 +270,6 @@ def warp_to_grid(
         Resampling.average if grid.resolution > src_resolution else Resampling.bilinear
     )
     nodata = src.nodata
-    dtype = src.dtypes[0]
     logger.info(
         "Warping to %d m with %s resampling (source ~%g m, nodata %s)",
         grid.resolution,
@@ -156,35 +277,10 @@ def warp_to_grid(
         src_resolution,
         nodata,
     )
-    geoms = list(boundary_wgs84.to_crs(GRID_CRS).geometry)
-    profile = {
-        "driver": "GTiff",
-        "crs": GRID_CRS,
-        "transform": grid.transform,
-        "width": grid.width,
-        "height": grid.height,
-        "count": 1,
-        "dtype": dtype,
-        "nodata": nodata,
-        "tiled": True,
-        "blockxsize": 512,
-        "blockysize": 512,
-        "compress": "deflate",
-        "predictor": 3 if np.dtype(dtype).kind == "f" else 2,
-        "BIGTIFF": "IF_SAFER",
-    }
-    windows = [
-        Window(
-            col,
-            row,
-            min(BLOCK_SIZE, grid.width - col),
-            min(BLOCK_SIZE, grid.height - row),
-        )
-        for row in range(0, grid.height, BLOCK_SIZE)
-        for col in range(0, grid.width, BLOCK_SIZE)
-    ]
     start = time.monotonic()
-    last_log = start
+    profile = _profile(
+        GRID_CRS, grid.transform, grid.width, grid.height, src.dtypes[0], nodata
+    )
     with (
         WarpedVRT(
             src,
@@ -198,18 +294,87 @@ def warp_to_grid(
         ) as vrt,
         rasterio.open(out_path, "w", **profile) as dst,
     ):
-        for i, window in enumerate(windows, start=1):
-            data = vrt.read(1, window=window)
-            outside = geometry_mask(
-                geoms,
-                out_shape=data.shape,
-                transform=rasterio.windows.transform(window, grid.transform),
-            )
-            data[outside] = nodata
-            dst.write(data, 1, window=window)
-            now = time.monotonic()
-            if now - last_log >= LOG_INTERVAL or i == len(windows):
-                log_progress(logger, "Blocks", i, len(windows), start)
-                last_log = now
+        geoms = list(boundary_wgs84.to_crs(GRID_CRS).geometry)
+        _copy_masked_blocks(vrt, dst, geoms)
     logger.info("Wrote %s in %s", out_path, format_duration(time.monotonic() - start))
     return out_path
+
+
+def clip_native(
+    src: DatasetReader, out_path: str, boundary_wgs84: gpd.GeoDataFrame
+) -> str:
+    """Clip a raster to the area without reprojecting or resampling.
+
+    The output keeps the source's CRS, resolution and pixel positions, cropped
+    to the boundary's bounding box. Pixels whose centre is outside the boundary
+    become nodata. Works in blocks of ``BLOCK_SIZE`` pixels.
+
+    Parameters
+    ----------
+    src : rasterio.io.DatasetReader
+        Open single-band source raster with a nodata value, in any CRS.
+    out_path : str
+        Path of the output GeoTIFF.
+    boundary_wgs84 : geopandas.GeoDataFrame
+        Area boundary in EPSG:4326.
+
+    Returns
+    -------
+    str
+        ``out_path``.
+    """
+    boundary = boundary_wgs84.to_crs(src.crs)
+    window = (
+        from_bounds(*boundary.total_bounds, transform=src.transform)
+        .round_offsets(op="floor")
+        .round_lengths(op="ceil")
+    )
+    col, row = int(window.col_off), int(window.row_off)
+    width, height = int(window.width) + 1, int(window.height) + 1
+    transform = rasterio.windows.transform(window, src.transform)
+    logger.info(
+        "Clipping without reprojection: %s, %d x %d pixels at %s (nodata %s)",
+        src.crs.to_string(),
+        width,
+        height,
+        tuple(round(r, 8) for r in src.res),
+        src.nodata,
+    )
+    start = time.monotonic()
+    profile = _profile(src.crs, transform, width, height, src.dtypes[0], src.nodata)
+    with rasterio.open(out_path, "w", **profile) as dst:
+        _copy_masked_blocks(src, dst, list(boundary.geometry), offset=(col, row))
+    logger.info("Wrote %s in %s", out_path, format_duration(time.monotonic() - start))
+    return out_path
+
+
+def write_output(
+    src: DatasetReader,
+    out_path: str,
+    grid: Grid | None,
+    boundary_wgs84: gpd.GeoDataFrame,
+    src_resolution: float,
+) -> str:
+    """Warp onto the grid, or clip natively when ``grid`` is None.
+
+    Parameters
+    ----------
+    src : rasterio.io.DatasetReader
+        Open single-band source raster with a nodata value.
+    out_path : str
+        Path of the output GeoTIFF.
+    grid : Grid or None
+        Output grid, or None for ``--native``.
+    boundary_wgs84 : geopandas.GeoDataFrame
+        Area boundary in EPSG:4326.
+    src_resolution : float
+        Approximate source pixel size in metres (ignored when native).
+
+    Returns
+    -------
+    str
+        ``out_path``.
+    """
+    if grid is None:
+        return clip_native(src, out_path, boundary_wgs84)
+    return warp_to_grid(src, out_path, grid, boundary_wgs84, src_resolution)

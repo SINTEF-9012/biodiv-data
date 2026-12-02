@@ -6,11 +6,13 @@ Use this once the tiles covering the area are in ``input/canopy/`` (see
 canopy_download_tiles.sh). The tiles are indexed in a small GDAL VRT in
 ``work/canopy/`` and warped block by block onto the EPSG:25833 grid (see
 grid.py), so memory use stays bounded even for mainland Norway at 10 m.
-Coarser grids hold the mean canopy height of each pixel.
+Coarser grids hold the mean canopy height of each pixel. With --native, the
+mosaic is only clipped, keeping the tiles' EPSG:4326 grid (1/12000 degree).
 
 Usage:
     uv run canopy_local.py --trondelag
     uv run canopy_local.py --norway --resolution 100
+    uv run canopy_local.py --trondelag --native
 """
 
 import argparse
@@ -23,7 +25,7 @@ import numpy as np
 import rasterio
 
 from boundary import add_area_argument, get_boundary
-from grid import add_resolution_argument, make_grid, warp_to_grid
+from grid import add_resolution_argument, make_grid, resolution_tag, write_output
 from paths import input_dir, output_dir, work_dir
 
 logger = logging.getLogger(__name__)
@@ -172,7 +174,7 @@ def main() -> None:
         "--output",
         default=None,
         help="Output GeoTIFF path "
-        "(default: output/canopy_<area>/canopy_height_<area>_<resolution>m.tif)",
+        "(default: output/canopy_<area>/canopy_height_<area>_<res>m|native.tif)",
     )
     args = parser.parse_args()
     logging.basicConfig(
@@ -182,7 +184,7 @@ def main() -> None:
 
     output = args.output or os.path.join(
         output_dir("canopy", args.area),
-        f"canopy_height_{args.area}_{args.resolution}m.tif",
+        f"canopy_height_{args.area}_{resolution_tag(args)}.tif",
     )
     out_dir = os.path.dirname(output)
     if out_dir:
@@ -197,9 +199,9 @@ def main() -> None:
     )
 
     boundary = get_boundary(args.area)
-    grid = make_grid(boundary, args.resolution)
+    grid = None if args.native else make_grid(boundary, args.resolution)
     with rasterio.open(vrt_path) as src:
-        warp_to_grid(src, output, grid, boundary, SOURCE_RESOLUTION)
+        write_output(src, output, grid, boundary, SOURCE_RESOLUTION)
 
     logger.info("Done. Wrote %s", output)
 

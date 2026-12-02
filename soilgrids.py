@@ -7,7 +7,8 @@ mosaicked into VRT files under https://files.isric.org/soilgrids/latest/data/.
 Rather than downloading the (huge) global rasters, this script opens the remote VRT
 via GDAL's /vsicurl/ virtual file system and warps it block by block onto the grid
 (see grid.py), so only the tiles covering the chosen area are transferred.
-SoilGrids is ~250 m, so 10 m output is not offered.
+SoilGrids is ~250 m, so 10 m output is not offered. With --native, layers are
+only clipped, keeping SoilGrids' own Homolosine projection and 250 m pixels.
 
 Usage examples:
     # Default: mean topsoil pH (0-5 cm) at 1000 m
@@ -15,6 +16,9 @@ Usage examples:
 
     # Several variables/depths at once, at 100 m
     uv run soilgrids.py --norway --resolution 100 --variable phh2o clay --depth 0-5cm
+
+    # No reprojection: native Homolosine grid, clipped to the area
+    uv run soilgrids.py --trondelag --native
 
 SoilGrids variable codes (see https://docs.isric.org/globaldata/soilgrids/SoilGrids_faqs_01.html#sec-faq2):
     bdod   bulk density
@@ -42,7 +46,7 @@ import geopandas as gpd
 import rasterio
 
 from boundary import add_area_argument, get_boundary
-from grid import Grid, add_resolution_argument, make_grid, warp_to_grid
+from grid import Grid, add_resolution_argument, make_grid, resolution_tag, write_output
 from paths import output_dir
 from progress import log_progress
 
@@ -76,7 +80,8 @@ def warp_soilgrids_layer(
     stat: str,
     area: str,
     boundary_wgs84: gpd.GeoDataFrame,
-    grid: Grid,
+    grid: Grid | None,
+    tag: str,
     out_dir: str,
 ) -> str:
     """Warp one remote SoilGrids layer onto the grid and write a GeoTIFF.
@@ -93,8 +98,10 @@ def warp_soilgrids_layer(
         Area key used in the file name, e.g. ``"trondelag"``.
     boundary_wgs84 : geopandas.GeoDataFrame
         Area boundary in EPSG:4326.
-    grid : Grid
-        Output grid.
+    grid : Grid or None
+        Output grid, or None to clip without reprojecting.
+    tag : str
+        Resolution part of the file name, e.g. ``"1000m"`` or ``"native"``.
     out_dir : str
         Output folder; created if missing.
 
@@ -110,15 +117,13 @@ def warp_soilgrids_layer(
     """
     vrt_url = f"{SOILGRIDS_BASE}/{variable}/{variable}_{depth}_{stat}.vrt"
     os.makedirs(out_dir, exist_ok=True)
-    out_path = os.path.join(
-        out_dir, f"{variable}_{depth}_{stat}_{area}_{grid.resolution}m.tif"
-    )
+    out_path = os.path.join(out_dir, f"{variable}_{depth}_{stat}_{area}_{tag}.tif")
 
     logger.info("Opening remote layer: %s", vrt_url)
     for attempt in range(1, MAX_ATTEMPTS):
         try:
             with rasterio.open(f"/vsicurl/{vrt_url}") as src:
-                return warp_to_grid(
+                return write_output(
                     src, out_path, grid, boundary_wgs84, SOURCE_RESOLUTION
                 )
         except rasterio.errors.RasterioIOError as exc:
@@ -128,7 +133,7 @@ def warp_soilgrids_layer(
             time.sleep(3 * attempt)
     # Last attempt: let any error propagate.
     with rasterio.open(f"/vsicurl/{vrt_url}") as src:
-        return warp_to_grid(src, out_path, grid, boundary_wgs84, SOURCE_RESOLUTION)
+        return write_output(src, out_path, grid, boundary_wgs84, SOURCE_RESOLUTION)
 
 
 def main() -> None:
@@ -163,7 +168,7 @@ def main() -> None:
 
     out_dir = args.out_dir or output_dir("soilgrids", args.area)
     boundary = get_boundary(args.area)
-    grid = make_grid(boundary, args.resolution)
+    grid = None if args.native else make_grid(boundary, args.resolution)
 
     outputs = []
     total = len(args.variable) * len(args.depth)
@@ -179,6 +184,7 @@ def main() -> None:
                     area=args.area,
                     boundary_wgs84=boundary,
                     grid=grid,
+                    tag=resolution_tag(args),
                     out_dir=out_dir,
                 )
                 outputs.append(out_path)

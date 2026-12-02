@@ -13,6 +13,7 @@ This is slow because of rate limiting; canopy_local.py is the faster route.
 
 Usage:
     uv run canopy.py --trondelag --resolution 100
+    uv run canopy.py --trondelag --native
 """
 
 import argparse
@@ -25,7 +26,7 @@ import rasterio
 from rasterio.io import DatasetReader
 
 from boundary import add_area_argument, get_boundary
-from grid import add_resolution_argument, make_grid, warp_to_grid
+from grid import add_resolution_argument, make_grid, resolution_tag, write_output
 from paths import output_dir
 
 logger = logging.getLogger(__name__)
@@ -139,14 +140,14 @@ def main() -> None:
     os.makedirs(out_dir, exist_ok=True)
 
     boundary = get_boundary(args.area)
-    grid = make_grid(boundary, args.resolution)
+    grid = None if args.native else make_grid(boundary, args.resolution)
     out_path = os.path.join(
-        out_dir, f"canopy_height_{args.area}_{args.resolution}m.tif"
+        out_dir, f"canopy_height_{args.area}_{resolution_tag(args)}.tif"
     )
 
     def warp() -> str:
         with open_remote_vrt() as src:
-            return warp_to_grid(src, out_path, grid, boundary, SOURCE_RESOLUTION)
+            return write_output(src, out_path, grid, boundary, SOURCE_RESOLUTION)
 
     with rasterio.Env(**GDAL_HTTP_ENV):
         result_path = read_with_retry(warp)
