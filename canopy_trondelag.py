@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-Download ETH Global Canopy Height (10m, 2020) data, clip it to Trøndelag fylke
-(Norway), and save as GeoTIFF.
+Clip the remote ETH Global Canopy Height (10m, 2020) mosaic to Trøndelag.
 
 The ETH canopy height product (Lang et al. 2023, Nature Ecology & Evolution;
 https://langnico.github.io/globalcanopyheight/) is published as a mosaic of
@@ -53,8 +52,16 @@ OUTPUT_DIR = "canopy_trondelag_output"
 
 
 def open_remote_vrt():
-    """Open the canopy height mosaic VRT via /vsicurl/.
-    Must be called inside an active `with rasterio.Env(**GDAL_HTTP_ENV):` block."""
+    """Open the remote canopy height mosaic VRT via ``/vsicurl/``.
+
+    Must be called inside an active ``with rasterio.Env(**GDAL_HTTP_ENV):``
+    block.
+
+    Returns
+    -------
+    rasterio.io.DatasetReader
+        Open dataset; the caller closes it.
+    """
     src = rasterio.open(f"/vsicurl/{VRT_URL}")
     logger.info("Opened remote raster: %s", VRT_URL)
     logger.info(
@@ -68,9 +75,32 @@ def open_remote_vrt():
 
 
 def read_with_retry(read_fn, max_attempts=6, base_delay=20):
-    """Call read_fn() and retry with growing backoff on transient HTTP errors
-    (e.g. 429 from a rate-limited share link). GDAL's own retry logic doesn't
-    always wait long enough for a Nextcloud-style throttle window to clear."""
+    """Call a read function, retrying with growing delays on HTTP errors.
+
+    Handles transient errors such as 429 from a rate-limited share link.
+    GDAL's own retry logic doesn't always wait long enough for a
+    Nextcloud-style throttle window to clear.
+
+    Parameters
+    ----------
+    read_fn : callable
+        Function without arguments that performs the read.
+    max_attempts : int, optional
+        Number of attempts before giving up. Default is 6.
+    base_delay : float, optional
+        Seconds to wait after the first failure; attempt ``n`` waits
+        ``n * base_delay``. Default is 20.
+
+    Returns
+    -------
+    object
+        Whatever ``read_fn`` returns.
+
+    Raises
+    ------
+    rasterio.errors.RasterioIOError
+        If the last attempt fails.
+    """
     for attempt in range(1, max_attempts + 1):
         try:
             return read_fn()
@@ -89,9 +119,25 @@ def read_with_retry(read_fn, max_attempts=6, base_delay=20):
 
 
 def clip_and_reproject(src, boundary_wgs84: gpd.GeoDataFrame, out_path: str) -> str:
-    """Clip the remote raster to the boundary (reprojected into the raster's
-    own CRS for the windowed read) and reproject the clipped result to
-    OUTPUT_CRS."""
+    """Clip the remote raster to the boundary and reproject to ``OUTPUT_CRS``.
+
+    The boundary is reprojected into the raster's own CRS so only the window
+    covering Trøndelag is read.
+
+    Parameters
+    ----------
+    src : rasterio.io.DatasetReader
+        Open remote raster.
+    boundary_wgs84 : geopandas.GeoDataFrame
+        Trøndelag boundary in EPSG:4326.
+    out_path : str
+        Path of the output GeoTIFF.
+
+    Returns
+    -------
+    str
+        ``out_path``.
+    """
     boundary_native = boundary_wgs84.to_crs(src.crs)
     geoms = [boundary_native.geometry.iloc[0].__geo_interface__]
 
@@ -145,6 +191,7 @@ def clip_and_reproject(src, boundary_wgs84: gpd.GeoDataFrame, out_path: str) -> 
 
 
 def main():
+    """Read the remote canopy height mosaic, clip to Trøndelag and reproject."""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
