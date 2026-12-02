@@ -15,6 +15,7 @@ Usage:
 
 import argparse
 import glob
+import logging
 import os
 
 import geopandas as gpd
@@ -24,6 +25,8 @@ from rasterio.merge import merge
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 
 from boundary import get_trondelag_boundary
+
+logger = logging.getLogger(__name__)
 
 OUTPUT_CRS = "EPSG:25833"  # ETRS89 / UTM zone 33N — Norway standard
 DEFAULT_OUTPUT = os.path.join(
@@ -130,18 +133,21 @@ def main():
         "-o", "--output", default=DEFAULT_OUTPUT, help="Output GeoTIFF path"
     )
     args = parser.parse_args()
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
 
     out_dir = os.path.dirname(args.output)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
 
-    print(f"Looking for tiles in {args.tile_dir!r}...")
+    logger.info("Looking for tiles in %r", args.tile_dir)
     tile_paths = find_tiles(args.tile_dir)
-    print(f"Found {len(tile_paths)} tile(s):")
+    logger.info("Found %d tile(s)", len(tile_paths))
     for p in tile_paths:
-        print(f"  {p}")
+        logger.info("  %s", p)
 
-    print("Fetching Trøndelag boundary...")
     boundary = get_trondelag_boundary()
 
     with rasterio.open(tile_paths[0]) as first_tile:
@@ -150,17 +156,14 @@ def main():
     bounds_native = tuple(boundary_native.total_bounds)  # (minx, miny, maxx, maxy)
 
     tmp_mosaic_path = args.output + ".mosaic_tmp.tif"
-    print(
-        "Mosaicking local tiles (cropped to Trøndelag bounding box, streamed to disk)..."
-    )
+    logger.info("Mosaicking tiles to the Trøndelag bounding box (streamed to disk)")
     mosaic_tiles_to_file(tile_paths, bounds_native, tmp_mosaic_path)
 
-    print(f"Clipping to Trøndelag boundary and reprojecting to {OUTPUT_CRS}...")
+    logger.info("Clipping to Trøndelag and reprojecting to %s", OUTPUT_CRS)
     result_path = clip_and_reproject(tmp_mosaic_path, boundary_native, args.output)
     os.remove(tmp_mosaic_path)
 
-    print("\nDone. File written:")
-    print(f"  {result_path}")
+    logger.info("Done. Wrote %s", result_path)
 
 
 if __name__ == "__main__":
