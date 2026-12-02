@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
 """
-Download SoilGrids raw data, clip it to Trøndelag fylke (Norway), and save as GeoTIFF.
+Clip SoilGrids layers to Trøndelag or mainland Norway and save as GeoTIFF.
 
 SoilGrids (https://soilgrids.org) publishes its rasters as Cloud-Optimized GeoTIFFs
 mosaicked into VRT files under https://files.isric.org/soilgrids/latest/data/.
 Rather than downloading the (huge) global rasters, this script opens the remote VRT
 via GDAL's /vsicurl/ virtual file system and does a windowed read + mask, so only the
-tiles covering Trøndelag are actually transferred.
+tiles covering the chosen area are actually transferred.
 
 Requirements:
     uv add rasterio geopandas shapely requests pyproj
 
 Usage examples:
     # Default: mean topsoil pH (0-5 cm)
-    uv run soilgrids_trondelag.py
+    uv run soilgrids.py --trondelag
 
     # Several variables/depths at once
-    uv run soilgrids_trondelag.py --variable phh2o clay soc --depth 0-5cm 5-15cm --stat mean
+    uv run soilgrids.py --norway --variable phh2o clay soc --depth 0-5cm 5-15cm
 
     # Keep the native SoilGrids CRS (Homolosine) instead of reprojecting to UTM 33N
-    uv run soilgrids_trondelag.py --no-reproject
+    uv run soilgrids.py --trondelag --no-reproject
 
 SoilGrids variable codes (see https://docs.isric.org/globaldata/soilgrids/SoilGrids_faqs_01.html#sec-faq2):
     bdod   bulk density
@@ -50,7 +50,7 @@ from rasterio.mask import mask
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 from shapely.geometry import mapping
 
-from boundary import get_trondelag_boundary
+from boundary import add_area_argument, get_boundary
 from progress import heartbeat, log_progress
 
 logger = logging.getLogger(__name__)
@@ -81,6 +81,7 @@ def clip_soilgrids_layer(
     variable: str,
     depth: str,
     stat: str,
+    area: str,
     boundary_wgs84: gpd.GeoDataFrame,
     out_dir: str,
     reproject_to_utm: bool = True,
@@ -95,8 +96,10 @@ def clip_soilgrids_layer(
         Depth interval, e.g. ``"0-5cm"``.
     stat : str
         Statistic, e.g. ``"mean"`` or ``"uncertainty"``.
+    area : str
+        Area key used in the file name, e.g. ``"trondelag"``.
     boundary_wgs84 : geopandas.GeoDataFrame
-        Trøndelag boundary in EPSG:4326.
+        Area boundary in EPSG:4326.
     out_dir : str
         Output folder; created if missing.
     reproject_to_utm : bool, optional
@@ -150,7 +153,7 @@ def clip_soilgrids_layer(
         src_crs = src.crs
 
     os.makedirs(out_dir, exist_ok=True)
-    base_name = f"{variable}_{depth}_{stat}_trondelag"
+    base_name = f"{variable}_{depth}_{stat}_{area}"
 
     if not reproject_to_utm:
         out_path = os.path.join(out_dir, f"{base_name}_homolosine.tif")
@@ -212,10 +215,11 @@ def _bounds_from_transform(
 
 
 def main() -> None:
-    """Clip the requested SoilGrids layers to Trøndelag."""
+    """Clip the requested SoilGrids layers to the chosen area."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    add_area_argument(parser)
     parser.add_argument(
         "--variable",
         nargs="+",
@@ -229,7 +233,9 @@ def main() -> None:
         "--stat", default="mean", help="Statistic: mean, uncertainty, etc."
     )
     parser.add_argument(
-        "--out-dir", default="soilgrids_trondelag_output", help="Output directory"
+        "--out-dir",
+        default=None,
+        help="Output directory (default: soilgrids_<area>_output)",
     )
     parser.add_argument(
         "--no-reproject",
@@ -242,7 +248,8 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
-    boundary = get_trondelag_boundary()
+    out_dir = args.out_dir or f"soilgrids_{args.area}_output"
+    boundary = get_boundary(args.area)
 
     outputs = []
     total = len(args.variable) * len(args.depth)
@@ -255,8 +262,9 @@ def main() -> None:
                     variable=variable,
                     depth=depth,
                     stat=args.stat,
+                    area=args.area,
                     boundary_wgs84=boundary,
-                    out_dir=args.out_dir,
+                    out_dir=out_dir,
                     reproject_to_utm=not args.no_reproject,
                 )
                 outputs.append(out_path)

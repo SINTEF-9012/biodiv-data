@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Average yearly ESA CCI Land Evaporation files over time and clip to Trøndelag.
+Average yearly ESA CCI Land Evaporation files over time and clip to an area.
 
 Expects files like:
     S_1982_ESA_CCI_E_v0.2_YR.nc
@@ -12,8 +12,8 @@ global 0.1-degree lat/lon grid (1800 x 3600), as produced by the CCI Land
 Evaporation Consortium product.
 
 Usage:
-    uv run evaporation.py --input-dir data/cci-evaporation/yearly/S --var S
-    uv run evaporation.py --input-dir data/cci-evaporation/yearly/S --var S -o S.tif
+    uv run evaporation.py --trondelag --input-dir data/cci-evaporation/yearly/S --var S
+    uv run evaporation.py --norway --input-dir data/cci-evaporation/yearly/S --var S
 """
 
 import argparse
@@ -26,7 +26,7 @@ import numpy as np
 import rioxarray  # noqa: F401 -- registers the .rio accessor on xarray objects
 import xarray as xr
 
-from boundary import get_trondelag_boundary
+from boundary import AREAS, add_area_argument, get_boundary
 
 logger = logging.getLogger(__name__)
 
@@ -103,10 +103,8 @@ def stack_and_average(files: list[str], data_var: str) -> xr.DataArray:
     return mean_da
 
 
-def clip_to_trondelag(
-    mean_da: xr.DataArray, boundary: gpd.GeoDataFrame
-) -> xr.DataArray:
-    """Clip the averaged grid to the Trøndelag boundary.
+def clip_to_area(mean_da: xr.DataArray, boundary: gpd.GeoDataFrame) -> xr.DataArray:
+    """Clip the averaged grid to an area boundary.
 
     The product's lat/lon grid is plain geographic EPSG:4326, so no
     reprojection is needed: the CRS is tagged and the grid clipped.
@@ -116,7 +114,7 @@ def clip_to_trondelag(
     mean_da : xarray.DataArray
         Time-averaged grid with ``lat`` and ``lon`` dimensions.
     boundary : geopandas.GeoDataFrame
-        Trøndelag boundary polygon.
+        Area boundary polygon.
 
     Returns
     -------
@@ -131,8 +129,9 @@ def clip_to_trondelag(
 
 
 def main() -> None:
-    """Average one CCI evaporation variable over time and clip to Trøndelag."""
+    """Average one CCI evaporation variable over time and clip to an area."""
     parser = argparse.ArgumentParser(description=__doc__)
+    add_area_argument(parser)
     parser.add_argument(
         "--input-dir",
         required=True,
@@ -147,7 +146,7 @@ def main() -> None:
         "-o",
         "--output",
         default=None,
-        help="Output GeoTIFF path (default: <var>_trondelag_mean.tif)",
+        help="Output GeoTIFF path (default: <var>_<area>_mean.tif)",
     )
     parser.add_argument(
         "--pattern",
@@ -161,19 +160,19 @@ def main() -> None:
     )
 
     pattern = args.pattern or f"{args.var}_*_ESA_CCI_E_v0.2_YR.nc"
-    output = args.output or f"{args.var}_trondelag_mean.tif"
+    output = args.output or f"{args.var}_{args.area}_mean.tif"
 
     logger.info("Globbing %r in %r", pattern, args.input_dir)
     files = find_files(args.input_dir, pattern)
     logger.info("Found %d file(s)", len(files))
 
-    boundary = get_trondelag_boundary()
+    boundary = get_boundary(args.area)
 
     logger.info("Stacking and averaging over time")
     mean_da = stack_and_average(files, args.var)
 
-    logger.info("Clipping to Trøndelag")
-    clipped = clip_to_trondelag(mean_da, boundary)
+    logger.info("Clipping to %s", AREAS[args.area])
+    clipped = clip_to_area(mean_da, boundary)
 
     logger.info("Writing %s", output)
     clipped.rio.to_raster(output, compress="deflate")

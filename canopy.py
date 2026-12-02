@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Clip the remote ETH Global Canopy Height (10m, 2020) mosaic to Trøndelag.
+Clip the remote ETH Global Canopy Height (10m, 2020) mosaic to an area.
 
 The ETH canopy height product (Lang et al. 2023, Nature Ecology & Evolution;
 https://langnico.github.io/globalcanopyheight/) is published as a mosaic of
@@ -8,9 +8,13 @@ Cloud-Optimized GeoTIFFs, described by a .vrt file hosted on ETH's libdrive.
 
 As with the SoilGrids script, we open the remote VRT via GDAL's /vsicurl/
 virtual filesystem and do a windowed read + mask, so only the tiles that
-actually intersect Trøndelag get pulled over the wire.
+actually intersect the area get pulled over the wire.
+
+Usage:
+    uv run canopy.py --trondelag
 """
 
+import argparse
 import logging
 import os
 import time
@@ -23,7 +27,7 @@ from rasterio.io import DatasetReader
 from rasterio.mask import mask
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 
-from boundary import get_trondelag_boundary
+from boundary import AREAS, add_area_argument, get_boundary
 from progress import heartbeat
 
 logger = logging.getLogger(__name__)
@@ -50,7 +54,6 @@ VRT_FILENAME = "ETH_GlobalCanopyHeight_10m_2020_mosaic_Map.vrt"
 VRT_URL = f"{LIBDRIVE_SHARE}?path=%2F&files={VRT_FILENAME}"
 
 OUTPUT_CRS = "EPSG:25833"  # ETRS89 / UTM zone 33N — Norway standard
-OUTPUT_DIR = "canopy_trondelag_output"
 
 
 def open_remote_vrt() -> DatasetReader:
@@ -128,14 +131,14 @@ def clip_and_reproject(
     """Clip the remote raster to the boundary and reproject to ``OUTPUT_CRS``.
 
     The boundary is reprojected into the raster's own CRS so only the window
-    covering Trøndelag is read.
+    covering the area is read.
 
     Parameters
     ----------
     src : rasterio.io.DatasetReader
         Open remote raster.
     boundary_wgs84 : geopandas.GeoDataFrame
-        Trøndelag boundary in EPSG:4326.
+        Area boundary in EPSG:4326.
     out_path : str
         Path of the output GeoTIFF.
 
@@ -197,20 +200,28 @@ def clip_and_reproject(
 
 
 def main() -> None:
-    """Read the remote canopy height mosaic, clip to Trøndelag and reproject."""
+    """Read the remote canopy height mosaic, clip to an area and reproject."""
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    add_area_argument(parser)
+    args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    out_dir = f"canopy_{args.area}_output"
+    os.makedirs(out_dir, exist_ok=True)
 
-    boundary = get_trondelag_boundary()
+    boundary = get_boundary(args.area)
 
     logger.info("Opening remote canopy height mosaic (windowed read only)")
-    out_path = os.path.join(OUTPUT_DIR, "canopy_height_trondelag_10m.tif")
+    out_path = os.path.join(out_dir, f"canopy_height_{args.area}_10m.tif")
     with rasterio.Env(**GDAL_HTTP_ENV):
         src = open_remote_vrt()
-        logger.info("Clipping to Trøndelag and reprojecting to %s", OUTPUT_CRS)
+        logger.info(
+            "Clipping to %s and reprojecting to %s", AREAS[args.area], OUTPUT_CRS
+        )
         with heartbeat(logger, "Remote read + clip + reproject"):
             result_path = clip_and_reproject(src, boundary, out_path)
         src.close()

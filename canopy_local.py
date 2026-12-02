@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Mosaic local ETH Global Canopy Height (10m, 2020) tiles and clip to Trøndelag.
+Mosaic local ETH Global Canopy Height (10m, 2020) tiles and clip to an area.
 
 Use this once you've manually downloaded the individual COG tiles you need
 (e.g. from the libdrive share) into a folder — this script does everything
@@ -8,8 +8,8 @@ else locally: mosaic -> clip -> reproject. No repeated remote range-requests,
 so none of the rate-limiting/slowness from the VRT approach applies.
 
 Usage:
-    uv run canopy_trondelag_local.py --tile-dir canopy_tiles
-    uv run canopy_trondelag_local.py --tile-dir canopy_tiles -o output.tif
+    uv run canopy_local.py --trondelag --tile-dir canopy_tiles
+    uv run canopy_local.py --norway --tile-dir canopy_tiles -o output.tif
 """
 
 import argparse
@@ -23,15 +23,12 @@ from rasterio.mask import mask
 from rasterio.merge import merge
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 
-from boundary import get_trondelag_boundary
+from boundary import AREAS, add_area_argument, get_boundary
 from progress import heartbeat
 
 logger = logging.getLogger(__name__)
 
 OUTPUT_CRS = "EPSG:25833"  # ETRS89 / UTM zone 33N — Norway standard
-DEFAULT_OUTPUT = os.path.join(
-    "canopy_trondelag_output", "canopy_height_trondelag_10m.tif"
-)
 
 # Accept the usual raster tile extensions
 TILE_GLOB_PATTERNS = ("*.tif", "*.tiff", "*.TIF", "*.TIFF")
@@ -116,7 +113,7 @@ def clip_and_reproject(
     tmp_mosaic_path : str
         Path of the mosaic GeoTIFF.
     boundary_native : geopandas.GeoDataFrame
-        Trøndelag boundary in the mosaic's CRS.
+        Area boundary in the mosaic's CRS.
     out_path : str
         Path of the output GeoTIFF.
 
@@ -176,15 +173,20 @@ def clip_and_reproject(
 
 
 def main() -> None:
-    """Mosaic local canopy height tiles, clip to Trøndelag and reproject."""
+    """Mosaic local canopy height tiles, clip to an area and reproject."""
     parser = argparse.ArgumentParser(description=__doc__)
+    add_area_argument(parser)
     parser.add_argument(
         "--tile-dir",
         required=True,
         help="Folder containing the downloaded canopy height GeoTIFF tiles",
     )
     parser.add_argument(
-        "-o", "--output", default=DEFAULT_OUTPUT, help="Output GeoTIFF path"
+        "-o",
+        "--output",
+        default=None,
+        help="Output GeoTIFF path "
+        "(default: canopy_<area>_output/canopy_height_<area>_10m.tif)",
     )
     args = parser.parse_args()
     logging.basicConfig(
@@ -192,7 +194,10 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
-    out_dir = os.path.dirname(args.output)
+    output = args.output or os.path.join(
+        f"canopy_{args.area}_output", f"canopy_height_{args.area}_10m.tif"
+    )
+    out_dir = os.path.dirname(output)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
 
@@ -202,21 +207,21 @@ def main() -> None:
     for p in tile_paths:
         logger.info("  %s", p)
 
-    boundary = get_trondelag_boundary()
+    boundary = get_boundary(args.area)
 
     with rasterio.open(tile_paths[0]) as first_tile:
         tile_crs = first_tile.crs
     boundary_native = boundary.to_crs(tile_crs)
     bounds_native = tuple(boundary_native.total_bounds)  # (minx, miny, maxx, maxy)
 
-    tmp_mosaic_path = args.output + ".mosaic_tmp.tif"
-    logger.info("Mosaicking tiles to the Trøndelag bounding box (streamed to disk)")
+    tmp_mosaic_path = output + ".mosaic_tmp.tif"
+    logger.info("Mosaicking tiles to the area's bounding box (streamed to disk)")
     with heartbeat(logger, "Mosaic"):
         mosaic_tiles_to_file(tile_paths, bounds_native, tmp_mosaic_path)
 
-    logger.info("Clipping to Trøndelag and reprojecting to %s", OUTPUT_CRS)
+    logger.info("Clipping to %s and reprojecting to %s", AREAS[args.area], OUTPUT_CRS)
     with heartbeat(logger, "Clip + reproject"):
-        result_path = clip_and_reproject(tmp_mosaic_path, boundary_native, args.output)
+        result_path = clip_and_reproject(tmp_mosaic_path, boundary_native, output)
     os.remove(tmp_mosaic_path)
 
     logger.info("Done. Wrote %s", result_path)
