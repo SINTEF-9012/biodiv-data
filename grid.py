@@ -186,6 +186,7 @@ def _copy_masked_blocks(
     dst: DatasetReader,
     geoms: list[object],
     offset: tuple[int, int] = (0, 0),
+    boundless: bool = False,
 ) -> None:
     """Copy a reader into an open output block by block, masking the area.
 
@@ -200,6 +201,9 @@ def _copy_masked_blocks(
         become nodata.
     offset : tuple of int, optional
         ``(col, row)`` of the output's top-left pixel in ``reader``.
+    boundless : bool, optional
+        Allow windows that extend past ``reader`` (filled with nodata). Needed
+        for native clipping; a WarpedVRT does not support it. Default False.
     """
     windows = [
         Window(
@@ -220,7 +224,12 @@ def _copy_masked_blocks(
             window.width,
             window.height,
         )
-        data = reader.read(1, window=src_window, boundless=True, fill_value=dst.nodata)
+        if boundless:
+            data = reader.read(
+                1, window=src_window, boundless=True, fill_value=dst.nodata
+            )
+        else:
+            data = reader.read(1, window=src_window)
         outside = geometry_mask(
             geoms,
             out_shape=data.shape,
@@ -343,7 +352,9 @@ def clip_native(
     start = time.monotonic()
     profile = _profile(src.crs, transform, width, height, src.dtypes[0], src.nodata)
     with rasterio.open(out_path, "w", **profile) as dst:
-        _copy_masked_blocks(src, dst, list(boundary.geometry), offset=(col, row))
+        _copy_masked_blocks(
+            src, dst, list(boundary.geometry), offset=(col, row), boundless=True
+        )
     logger.info("Wrote %s in %s", out_path, format_duration(time.monotonic() - start))
     return out_path
 
