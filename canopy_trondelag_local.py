@@ -26,7 +26,9 @@ from rasterio.merge import merge
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 
 OUTPUT_CRS = "EPSG:25833"  # ETRS89 / UTM zone 33N — Norway standard
-DEFAULT_OUTPUT = "canopy_height_trondelag_10m.tif"
+DEFAULT_OUTPUT = os.path.join(
+    "canopy_trondelag_output", "canopy_height_trondelag_10m.tif"
+)
 
 # Accept the usual raster tile extensions
 TILE_GLOB_PATTERNS = ("*.tif", "*.tiff", "*.TIF", "*.TIFF")
@@ -153,6 +155,10 @@ def main():
         "-o", "--output", default=DEFAULT_OUTPUT, help="Output GeoTIFF path"
     )
     args = parser.parse_args()
+
+    out_dir = os.path.dirname(args.output)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
 
     print(f"Looking for tiles in {args.tile_folder!r}...")
     tile_paths = find_tiles(args.tile_folder)
