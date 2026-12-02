@@ -12,6 +12,7 @@ virtual filesystem and do a windowed read + mask, so only the tiles that
 actually intersect Trøndelag get pulled over the wire.
 """
 
+import logging
 import os
 import time
 
@@ -22,6 +23,8 @@ from rasterio.mask import mask
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 
 from boundary import get_trondelag_boundary
+
+logger = logging.getLogger(__name__)
 
 # libdrive (Nextcloud share links) rate-limits aggressively — a windowed read
 # over Trøndelag touches ~15-20 underlying COG tiles, each needing several
@@ -52,8 +55,14 @@ def open_remote_vrt():
     """Open the canopy height mosaic VRT via /vsicurl/.
     Must be called inside an active `with rasterio.Env(**GDAL_HTTP_ENV):` block."""
     src = rasterio.open(f"/vsicurl/{VRT_URL}")
-    print(f"Opened remote raster: {VRT_URL}")
-    print(f"  CRS: {src.crs}, size: {src.width}x{src.height}, dtype: {src.dtypes[0]}")
+    logger.info("Opened remote raster: %s", VRT_URL)
+    logger.info(
+        "CRS: %s, size: %dx%d, dtype: %s",
+        src.crs,
+        src.width,
+        src.height,
+        src.dtypes[0],
+    )
     return src
 
 
@@ -68,9 +77,12 @@ def read_with_retry(read_fn, max_attempts=6, base_delay=20):
             if attempt == max_attempts:
                 raise
             delay = base_delay * attempt
-            print(
-                f"Read failed ({e}); attempt {attempt}/{max_attempts}, "
-                f"retrying in {delay}s..."
+            logger.warning(
+                "Read failed (%s); attempt %d/%d, retrying in %ds",
+                e,
+                attempt,
+                max_attempts,
+                delay,
             )
             time.sleep(delay)
 
@@ -132,21 +144,23 @@ def clip_and_reproject(src, boundary_wgs84: gpd.GeoDataFrame, out_path: str) -> 
 
 
 def main():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-    print("Fetching Trøndelag boundary...")
     boundary = get_trondelag_boundary()
 
-    print("Opening remote canopy height mosaic (windowed read only)...")
+    logger.info("Opening remote canopy height mosaic (windowed read only)")
     out_path = os.path.join(OUTPUT_DIR, "canopy_height_trondelag_10m.tif")
     with rasterio.Env(**GDAL_HTTP_ENV):
         src = open_remote_vrt()
-        print(f"Clipping to Trøndelag and reprojecting to {OUTPUT_CRS}...")
+        logger.info("Clipping to Trøndelag and reprojecting to %s", OUTPUT_CRS)
         result_path = clip_and_reproject(src, boundary, out_path)
         src.close()
 
-    print("\nDone. File written:")
-    print(f"  {result_path}")
+    logger.info("Done. Wrote %s", result_path)
 
 
 if __name__ == "__main__":
