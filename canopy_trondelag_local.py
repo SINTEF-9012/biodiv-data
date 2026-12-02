@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-Mosaic locally-downloaded ETH Global Canopy Height (10m, 2020) tiles, clip to
-Trøndelag fylke (Norway), and save as GeoTIFF.
+Mosaic local ETH Global Canopy Height (10m, 2020) tiles and clip to Trøndelag.
 
 Use this once you've manually downloaded the individual COG tiles you need
 (e.g. from the libdrive share) into a folder — this script does everything
@@ -39,6 +38,23 @@ TILE_GLOB_PATTERNS = ("*.tif", "*.tiff", "*.TIF", "*.TIFF")
 
 
 def find_tiles(folder: str) -> list[str]:
+    """Find GeoTIFF tiles in a folder.
+
+    Parameters
+    ----------
+    folder : str
+        Folder holding the downloaded tiles.
+
+    Returns
+    -------
+    list of str
+        Sorted, de-duplicated paths ending in ``.tif`` or ``.tiff`` (any case).
+
+    Raises
+    ------
+    RuntimeError
+        If no tile is found.
+    """
     tiles = []
     for pattern in TILE_GLOB_PATTERNS:
         tiles.extend(glob.glob(os.path.join(folder, pattern)))
@@ -52,10 +68,26 @@ def find_tiles(folder: str) -> list[str]:
 
 
 def mosaic_tiles_to_file(tile_paths: list[str], bounds_native, tmp_mosaic_path: str):
-    """Merge local tiles, restricted to `bounds_native` (in the tiles' own CRS),
-    writing straight to disk via merge()'s dst_path. This makes rasterio do a
-    windowed read per source tile instead of loading each full tile into
-    memory — important since real tiles can be large."""
+    """Merge local tiles within a bounding box and write the result to disk.
+
+    Writing via ``merge(dst_path=...)`` makes rasterio do a windowed read per
+    source tile instead of loading each full tile into memory, which matters
+    since the tiles are large.
+
+    Parameters
+    ----------
+    tile_paths : list of str
+        Paths of the tiles to merge.
+    bounds_native : tuple of float
+        ``(minx, miny, maxx, maxy)`` in the tiles' own CRS.
+    tmp_mosaic_path : str
+        Path of the mosaic GeoTIFF to write.
+
+    Returns
+    -------
+    str
+        ``tmp_mosaic_path``.
+    """
     srcs = [rasterio.open(p) for p in tile_paths]
     try:
         merge(
@@ -73,6 +105,22 @@ def mosaic_tiles_to_file(tile_paths: list[str], bounds_native, tmp_mosaic_path: 
 def clip_and_reproject(
     tmp_mosaic_path: str, boundary_native: gpd.GeoDataFrame, out_path: str
 ) -> str:
+    """Clip the mosaic to the boundary and reproject it to ``OUTPUT_CRS``.
+
+    Parameters
+    ----------
+    tmp_mosaic_path : str
+        Path of the mosaic GeoTIFF.
+    boundary_native : geopandas.GeoDataFrame
+        Trøndelag boundary in the mosaic's CRS.
+    out_path : str
+        Path of the output GeoTIFF.
+
+    Returns
+    -------
+    str
+        ``out_path``.
+    """
     geoms = [boundary_native.geometry.iloc[0].__geo_interface__]
 
     tmp_clipped_path = out_path + ".clipped_tmp.tif"
@@ -124,6 +172,7 @@ def clip_and_reproject(
 
 
 def main():
+    """Mosaic local canopy height tiles, clip to Trøndelag and reproject."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--tile-dir",
