@@ -55,7 +55,7 @@ $ ./canopy_trondelag_download_tiles.sh
 Then clip to Trøndelag boundary
 
 ```sh
-$ uv run canopy_trondelag_local.py
+$ uv run canopy_trondelag_local.py --tile-dir canopy_tiles
 ```
 
 This generates the file `canopy_trondelag_output/canopy_height_trondelag_10m.tif`

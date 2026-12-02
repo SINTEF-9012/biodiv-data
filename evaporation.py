@@ -13,8 +13,8 @@ global 0.1-degree lat/lon grid (1800 x 3600), as produced by the CCI Land
 Evaporation Consortium product.
 
 Usage:
-    uv run evaporation.py /path/to/nc/folder --var S
-    uv run evaporation.py /path/to/nc/folder --var SMrz -o output.tif
+    uv run evaporation.py --input-dir data/cci-evaporation/yearly/S --var S
+    uv run evaporation.py --input-dir data/cci-evaporation/yearly/S --var S -o S.tif
 """
 
 import argparse
@@ -73,7 +73,11 @@ def clip_to_trondelag(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", help="Folder containing the yearly NetCDF files")
+    parser.add_argument(
+        "--input-dir",
+        required=True,
+        help="Folder containing the yearly NetCDF files",
+    )
     parser.add_argument(
         "--var",
         required=True,
@@ -95,8 +99,8 @@ def main():
     pattern = args.pattern or f"{args.var}_*_ESA_CCI_E_v0.2_YR.nc"
     output = args.output or f"{args.var}_trondelag_mean.tif"
 
-    print(f"Globbing {pattern!r} in {args.folder!r}...")
-    files = find_files(args.folder, pattern)
+    print(f"Globbing {pattern!r} in {args.input_dir!r}...")
+    files = find_files(args.input_dir, pattern)
     print(f"Found {len(files)} file(s).")
 
     print("Fetching Trøndelag boundary...")

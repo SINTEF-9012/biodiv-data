@@ -9,8 +9,8 @@ else locally: mosaic -> clip -> reproject. No repeated remote range-requests,
 so none of the rate-limiting/slowness from the VRT approach applies.
 
 Usage:
-    uv run canopy_trondelag_local.py /path/to/tiles/folder
-    uv run canopy_trondelag_local.py /path/to/tiles/folder -o output.tif
+    uv run canopy_trondelag_local.py --tile-dir canopy_tiles
+    uv run canopy_trondelag_local.py --tile-dir canopy_tiles -o output.tif
 """
 
 import argparse
@@ -122,7 +122,8 @@ def clip_and_reproject(
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "tile_folder",
+        "--tile-dir",
+        required=True,
         help="Folder containing the downloaded canopy height GeoTIFF tiles",
     )
     parser.add_argument(
@@ -134,8 +135,8 @@ def main():
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
 
-    print(f"Looking for tiles in {args.tile_folder!r}...")
-    tile_paths = find_tiles(args.tile_folder)
+    print(f"Looking for tiles in {args.tile_dir!r}...")
+    tile_paths = find_tiles(args.tile_dir)
     print(f"Found {len(tile_paths)} tile(s):")
     for p in tile_paths:
         print(f"  {p}")

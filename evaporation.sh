@@ -49,7 +49,7 @@ for var in "${VARS[@]}"; do
 
     out_path="${OUT_DIR%/}/${var}_trondelag_mean.tif"
 
-    if uv run "$PYTHON_SCRIPT" "$dir" --var "$var" -o "$out_path"; then
+    if uv run "$PYTHON_SCRIPT" --input-dir "$dir" --var "$var" -o "$out_path"; then
         echo "  -> wrote ${out_path}"
     else
         echo "  !! FAILED for ${var}"
