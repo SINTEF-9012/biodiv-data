@@ -177,6 +177,10 @@ def clip_soilgrids_layer(
         {"crs": dst_crs, "transform": transform, "width": width, "height": height}
     )
 
+    # A NumPy source carries no nodata value, so pass it explicitly. Otherwise
+    # GDAL treats -32768 as data: it gets rewritten to -32767 and blended into
+    # neighbouring pixels by the bilinear resampling.
+    nodata = clipped_meta["nodata"]
     out_path = os.path.join(out_dir, f"{base_name}_utm33n.tif")
     with rasterio.open(out_path, "w", **dst_meta) as dst:
         for band_idx in range(1, clipped_meta["count"] + 1):
@@ -185,8 +189,10 @@ def clip_soilgrids_layer(
                 destination=rasterio.band(dst, band_idx),
                 src_transform=clipped_transform,
                 src_crs=src_crs,
+                src_nodata=nodata,
                 dst_transform=transform,
                 dst_crs=dst_crs,
+                dst_nodata=nodata,
                 resampling=Resampling.bilinear,
             )
     logger.info("Saved: %s", out_path)
