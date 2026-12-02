@@ -143,6 +143,22 @@ To process a single variable, run
 $ uv run evaporation.py --input-dir data/cci-evaporation/yearly/S --var S -o S_trondelag_mean.tif
 ```
 
+## Development
+
+`uv sync` also installs the dev dependencies (MyPy and type stubs). Code uses PEP 484 type annotations on all functions; check them with
+
+```sh
+$ uv run mypy *.py
+```
+
+MyPy is configured in `pyproject.toml` (`[tool.mypy]`). `affine`, `rasterio`, `geopandas` and `rioxarray` ship no type stubs and are skipped.
+
+Format code with ruff:
+
+```sh
+$ uvx ruff format *.py
+```
+
 ## Contact
 
 - Volker Hoffmann (volker.hoffmann@sintef.no)
