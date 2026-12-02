@@ -2,9 +2,9 @@
 
 This repository contains scripts to download (or remotely access) globally available covariates to help scale biodiversity predictions from https://github.com/gjearevoll/BioDivMapping.
 
-For now (testing phase), soil properties, canopy height and land evaporation are provided for the Trøndelag region.
+For now (testing phase), soil properties, canopy height and land evaporation are provided.
 
-All scripts clip to the same Trøndelag boundary, fetched at runtime from [robhop/fylker-og-kommuner](https://github.com/robhop/fylker-og-kommuner) (see `boundary.py`). Progress is logged with timestamps; long steps log elapsed and remaining time.
+Every script takes a coverage area flag, `--trondelag` (Trøndelag county) or `--norway` (mainland Norway, without Svalbard and Jan Mayen). The area appears in output folder and file names, shown as `<area>` below. Boundaries are fetched at runtime from [robhop/fylker-og-kommuner](https://github.com/robhop/fylker-og-kommuner) (see `boundary.py`). Progress is logged with timestamps; long steps log elapsed and remaining time.
 
 ## Overview
 
@@ -22,50 +22,52 @@ $ uv sync
 
 ## Soilgrids
 
-Without arguments, the script only fetches mean pH at 0-5cm. To produce all layers in the table below, run
+By default, the script only fetches mean pH at 0-5cm. To produce all layers in the table below for Trøndelag, run
 
 ```sh
-$ uv run soilgrids_trondelag.py --variable bdod cec cfvo clay nitrogen ocd phh2o sand silt soc --depth 0-5cm
-$ uv run soilgrids_trondelag.py --variable ocs --depth 0-30cm
+$ uv run soilgrids.py --trondelag --variable bdod cec cfvo clay nitrogen ocd phh2o sand silt soc --depth 0-5cm
+$ uv run soilgrids.py --trondelag --variable ocs --depth 0-30cm
 ```
 
-Organic carbon stock (`ocs`) only exists for 0-30cm, hence the second command. Other depths (`5-15cm`, `15-30cm`, `30-60cm`, `60-100cm`, `100-200cm`) and `--stat uncertainty` are also available; see `uv run soilgrids_trondelag.py --help`.
+Organic carbon stock (`ocs`) only exists for 0-30cm, hence the second command. Other depths (`5-15cm`, `15-30cm`, `30-60cm`, `60-100cm`, `100-200cm`) and `--stat uncertainty` are also available; see `uv run soilgrids.py --help`. Use `--norway` instead for mainland Norway.
 
-This generates the following files (in `soilgrids_trondelag_output`)
+This generates the following files (in `soilgrids_<area>_output`)
 
 | File | Variable | Unit | Depth |
 | ---- | ---- | ---- | ---- |
-| `bdod_0-5cm_mean_trondelag_utm33n.tif` | Bulk Density | cg/cm3 | 0-5cm |
-| `cec_0-5cm_mean_trondelag_utm33n.tif` | Cation Exchange Capacity at pH7 | mmol(c)/kg | 0-5cm |
-| `cfvo_0-5cm_mean_trondelag_utm33n.tif` | Coarse Fragments Volume | cm3/dm3 | 0-5cm |
-| `clay_0-5cm_mean_trondelag_utm33n.tif` | Clay Content | g/kg | 0-5cm |
-| `nitrogen_0-5cm_mean_trondelag_utm33n.tif` | Nitrogen Content | cg/kg | 0-5cm |
-| `ocd_0-5cm_mean_trondelag_utm33n.tif` | Organic Carbon Density | hg/m3 | 0-5cm |
-| `ocs_0-30cm_mean_trondelag_utm33n.tif` | Organic Carbon Stock | t/ha | 0-30cm |
-| `phh2o_0-5cm_mean_trondelag_utm33n.tif` | pH in Water | ph*10 | 0-5cm |
-| `sand_0-5cm_mean_trondelag_utm33n.tif` | Sand| g/kg | 0-5cm |
-| `silt_0-5cm_mean_trondelag_utm33n.tif` | Silt | g/kg | 0-5cm |
-| `soc_0-5cm_mean_trondelag_utm33n.tif` | Soil Organic Carbon | dg/kg | 0-5cm |
+| `bdod_0-5cm_mean_<area>_utm33n.tif` | Bulk Density | cg/cm3 | 0-5cm |
+| `cec_0-5cm_mean_<area>_utm33n.tif` | Cation Exchange Capacity at pH7 | mmol(c)/kg | 0-5cm |
+| `cfvo_0-5cm_mean_<area>_utm33n.tif` | Coarse Fragments Volume | cm3/dm3 | 0-5cm |
+| `clay_0-5cm_mean_<area>_utm33n.tif` | Clay Content | g/kg | 0-5cm |
+| `nitrogen_0-5cm_mean_<area>_utm33n.tif` | Nitrogen Content | cg/kg | 0-5cm |
+| `ocd_0-5cm_mean_<area>_utm33n.tif` | Organic Carbon Density | hg/m3 | 0-5cm |
+| `ocs_0-30cm_mean_<area>_utm33n.tif` | Organic Carbon Stock | t/ha | 0-30cm |
+| `phh2o_0-5cm_mean_<area>_utm33n.tif` | pH in Water | ph*10 | 0-5cm |
+| `sand_0-5cm_mean_<area>_utm33n.tif` | Sand| g/kg | 0-5cm |
+| `silt_0-5cm_mean_<area>_utm33n.tif` | Silt | g/kg | 0-5cm |
+| `soc_0-5cm_mean_<area>_utm33n.tif` | Soil Organic Carbon | dg/kg | 0-5cm |
 
 See also https://docs.isric.org/globaldata/soilgrids/SoilGrids_faqs_01.html#sec-faq2.
 
 ## ETH Canopy Height
 
-First, download tiles containing Trøndelag
+First, download the tiles covering the area into `canopy_tiles/` (6 tiles for Trøndelag, 23 for mainland Norway; `uv run canopy_tiles.py --norway` lists them)
 
 ```sh
-$ ./canopy_trondelag_download_tiles.sh
+$ ./canopy_download_tiles.sh --trondelag
 ```
 
-Then clip to Trøndelag boundary
+Then clip to the area boundary
 
 ```sh
-$ uv run canopy_trondelag_local.py --tile-dir canopy_tiles
+$ uv run canopy_local.py --trondelag --tile-dir canopy_tiles
 ```
 
-This generates the file `canopy_trondelag_output/canopy_height_trondelag_10m.tif`
+This generates the file `canopy_<area>_output/canopy_height_<area>_10m.tif`
 
-You can also use `uv run canopy_trondelag.py`, which reads the remotely hosted global raster and writes the same file, but it's very slow to avoid being rate limited.
+Mainland Norway at 10m is large (several GB) and the clip and reproject currently run in memory, so a `--norway` run may need a lot of RAM.
+
+You can also use `uv run canopy.py --trondelag`, which reads the remotely hosted global raster and writes the same file, but it's very slow to avoid being rate limited.
 
 ## CCI Land Evaporation
 
@@ -95,7 +97,7 @@ data
 Then, from the root of this repository, run
 
 ```sh
-$ ./evaporation.sh
+$ ./evaporation.sh --trondelag
 ```
 
 This will produce the following structure
@@ -103,44 +105,44 @@ This will produce the following structure
 ```sh
 $ tree -L 3 output/cci-evaporation
 output/cci-evaporation
-└── trondelag
-    ├── E_trondelag_mean.tif
-    ├── Eb_trondelag_mean.tif
-    ├── Ec_trondelag_mean.tif
-    ├── Ei_trondelag_mean.tif
-    ├── Ep_trondelag_mean.tif
-    ├── Es_trondelag_mean.tif
-    ├── Et_trondelag_mean.tif
-    ├── Ew_trondelag_mean.tif
-    ├── H_trondelag_mean.tif
-    ├── S_trondelag_mean.tif
-    ├── SMrz_trondelag_mean.tif
-    └── SMs_trondelag_mean.tif
+└── <area>
+    ├── E_<area>_mean.tif
+    ├── Eb_<area>_mean.tif
+    ├── Ec_<area>_mean.tif
+    ├── Ei_<area>_mean.tif
+    ├── Ep_<area>_mean.tif
+    ├── Es_<area>_mean.tif
+    ├── Et_<area>_mean.tif
+    ├── Ew_<area>_mean.tif
+    ├── H_<area>_mean.tif
+    ├── S_<area>_mean.tif
+    ├── SMrz_<area>_mean.tif
+    └── SMs_<area>_mean.tif
 ```
 
 Where files contain the following variables
 
 | File | Variable | Unit |
 | ---- | ---- | ---- |
-| `E_trondelag_mean.tif` | Actual evaporation | mm/yr |
-| `Eb_trondelag_mean.tif` | Bare soil evaporation | mm/yr |
-| `Ec_trondelag_mean.tif` | Condensation | mm/yr |
-| `Ei_trondelag_mean.tif` | Interception loss | mm/yr |
-| `Ep_trondelag_mean.tif` | Potential evaporation | mm/yr |
-| `Es_trondelag_mean.tif` | Snow sublimation | mm/yr |
-| `Et_trondelag_mean.tif` | Transpiration | mm/yr |
-| `Ew_trondelag_mean.tif` | Open-water evaporation | mm/yr |
-| `H_trondelag_mean.tif` | Sensible heat flux | W/m2 |
-| `S_trondelag_mean.tif` | Evaporative stress | - |
-| `SMrz_trondelag_mean.tif` | Root-zone soil moisture | m3/m3 |
-| `SMs_trondelag_mean.tif` | Surface soil moisture | m3/m3 |
+| `E_<area>_mean.tif` | Actual evaporation | mm/yr |
+| `Eb_<area>_mean.tif` | Bare soil evaporation | mm/yr |
+| `Ec_<area>_mean.tif` | Condensation | mm/yr |
+| `Ei_<area>_mean.tif` | Interception loss | mm/yr |
+| `Ep_<area>_mean.tif` | Potential evaporation | mm/yr |
+| `Es_<area>_mean.tif` | Snow sublimation | mm/yr |
+| `Et_<area>_mean.tif` | Transpiration | mm/yr |
+| `Ew_<area>_mean.tif` | Open-water evaporation | mm/yr |
+| `H_<area>_mean.tif` | Sensible heat flux | W/m2 |
+| `S_<area>_mean.tif` | Evaporative stress | - |
+| `SMrz_<area>_mean.tif` | Root-zone soil moisture | m3/m3 |
+| `SMs_<area>_mean.tif` | Surface soil moisture | m3/m3 |
 
 Variables are averaged over the yearly values from 1980 to 2025. Output stays on the product's 0.1° grid in EPSG:4326 (the SoilGrids and canopy outputs are in EPSG:25833).
 
 To process a single variable, run
 
 ```sh
-$ uv run evaporation.py --input-dir data/cci-evaporation/yearly/S --var S -o S_trondelag_mean.tif
+$ uv run evaporation.py --trondelag --input-dir data/cci-evaporation/yearly/S --var S -o S_trondelag_mean.tif
 ```
 
 ## Development
