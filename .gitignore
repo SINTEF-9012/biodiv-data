@@ -20,3 +20,5 @@ output/
 # Mac
 **/.DS_Store
 
+# Slurm
+slurm/logs/
