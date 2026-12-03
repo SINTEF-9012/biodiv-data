@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""
+Project 10 m TESSERA pixels onto a PCA basis and average them on the 1 km grid.
+
+Every used 10 m pixel (centre inside the area, not no-data, not corrupt) is
+projected onto the first k principal components of the basis from
+tessera_fit.py, and the projected values are averaged over the pixels whose
+centre falls in each cell of the common EPSG:25833 grid (see grid.py). The
+sea is outside the area, so coastal cells average their land (and lake)
+pixels only. As in the other datasets, cells whose centre is outside the
+area are nodata.
+
+Memory holds one tile plus the per-cell sums (cells x k float64; ~1.8 GB for
+mainland Norway with k = 128).
+
+Writes to output/tessera_<area>/:
+    tessera_<year>_pca<k>_fit-<fit area>_<area>_1000m.tif   k bands, PC1 first
+    tessera_<year>_nvalid_<area>_1000m.tif                  used pixels per cell
+
+Usage:
+    uv run tessera_project.py --trondelag --components 8
+    uv run tessera_project.py --norway --components 128
+    uv run tessera_project.py --trondelag --components 128 \\
+        --basis work/tessera/pca_norway_2024.npz
+"""
+
+import argparse
+import logging
+import os
+import time
+
+import numpy as np
+import rasterio
+from rasterio.features import geometry_mask
+
+from boundary import add_area_argument, get_boundary
+from grid import GRID_CRS, Grid, geotiff_profile, make_grid
+from paths import output_dir
+from progress import log_progress
+from tessera import (
+    MAX_SCALE,
+    N_BANDS,
+    Basis,
+    add_year_argument,
+    basis_path,
+    cached_tiles,
+    iter_pixels,
+    pixel_mask,
+    read_tile,
+    tiles_for_boundary,
+)
+
+logger = logging.getLogger(__name__)
+
+RESOLUTION = 1000  # metres
+LOG_INTERVAL = 30.0  # seconds between progress messages
+
+
+def accumulate(
+    sums: np.ndarray,
+    counts: np.ndarray,
+    grid: Grid,
+    values: np.ndarray,
+    gx: np.ndarray,
+    gy: np.ndarray,
+) -> None:
+    """Add values to the sums of the grid cells holding their points.
+
+    Parameters
+    ----------
+    sums : numpy.ndarray
+        Per-cell sums, shape ``(height * width, k)``; updated in place.
+    counts : numpy.ndarray
+        Per-cell counts, shape ``(height * width,)``; updated in place.
+    grid : Grid
+        Output grid.
+    values : numpy.ndarray
+        Values to add, shape ``(n, k)``.
+    gx, gy : numpy.ndarray
+        Point coordinates in ``GRID_CRS``, shape ``(n,)``.
+    """
+    cols, rows = ~grid.transform * (gx, gy)
+    cols, rows = np.floor(cols).astype(np.int64), np.floor(rows).astype(np.int64)
+    inside = (cols >= 0) & (cols < grid.width) & (rows >= 0) & (rows < grid.height)
+    cells = rows[inside] * grid.width + cols[inside]
+    values = values[inside]
+    order = np.argsort(cells, kind="stable")
+    cells, values = cells[order], values[order]
+    uniq, starts, n = np.unique(cells, return_index=True, return_counts=True)
+    if uniq.size == 0:
+        return
+    sums[uniq] += np.add.reduceat(values, starts, axis=0)
+    counts[uniq] += n
+
+
+def main() -> None:
+    """Project the chosen area's pixels and write the k-band grid."""
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    add_area_argument(parser)
+    add_year_argument(parser)
+    parser.add_argument(
+        "--components",
+        type=int,
+        required=True,
+        help=f"Number of principal components to write (1-{N_BANDS})",
+    )
+    parser.add_argument(
+        "--basis",
+        default=None,
+        help="Basis from tessera_fit.py (default: work/tessera/pca_<area>_<year>.npz)",
+    )
+    parser.add_argument(
+        "--max-scale",
+        type=float,
+        default=MAX_SCALE,
+        help="Drop pixels with a larger (corrupt) scale (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--skip-missing",
+        action="store_true",
+        help="Leave out tiles that are not cached instead of failing (for testing)",
+    )
+    args = parser.parse_args()
+    if not 1 <= args.components <= N_BANDS:
+        parser.error(f"--components must be between 1 and {N_BANDS}")
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+    basis = Basis.load(args.basis or basis_path(args.area, args.year))
+    if basis.year != args.year:
+        raise SystemExit(f"Basis is for {basis.year}, not {args.year}")
+    k = args.components
+    logger.info(
+        "Basis fitted on %s %d (%d pixels, model %s); first %d component(s) "
+        "explain %.2f%% of the variance",
+        basis.area,
+        basis.year,
+        basis.n_pixels,
+        basis.model,
+        k,
+        100 * basis.explained_variance_ratio[:k].sum(),
+    )
+    mean, components = basis.mean, basis.components[:k].T  # (N_BANDS, k)
+
+    out_dir = output_dir("tessera", args.area)
+    os.makedirs(out_dir, exist_ok=True)
+    tag = f"{args.area}_{RESOLUTION}m"
+    pca_path = os.path.join(
+        out_dir, f"tessera_{args.year}_pca{k}_fit-{basis.area}_{tag}.tif"
+    )
+    nvalid_path = os.path.join(out_dir, f"tessera_{args.year}_nvalid_{tag}.tif")
+
+    boundary = get_boundary(args.area)
+    grid = make_grid(boundary, RESOLUTION)
+    tiles = cached_tiles(tiles_for_boundary(boundary), args.year, args.skip_missing)
+    sums = np.zeros((grid.height * grid.width, k))
+    counts = np.zeros(grid.height * grid.width, np.int64)
+    logger.info("Per-cell sums: %.2f GB", sums.nbytes / 1e9)
+
+    n_corrupt = 0
+    start = last_log = time.monotonic()
+    for done, tile in enumerate(tiles, start=1):
+        data = read_tile(tile, args.year)
+        if data.model != basis.model:
+            raise SystemExit(
+                f"{tile.name} is from model {data.model}, the basis from {basis.model}"
+            )
+        mask, corrupt = pixel_mask(tile, data, boundary, args.max_scale)
+        n_corrupt += corrupt
+        for x, gx, gy in iter_pixels(data, mask, coords=True):
+            assert gx is not None and gy is not None
+            accumulate(sums, counts, grid, (x - mean) @ components, gx, gy)
+        now = time.monotonic()
+        if now - last_log >= LOG_INTERVAL or done == len(tiles):
+            log_progress(logger, "Tiles", done, len(tiles), start)
+            last_log = now
+
+    outside = geometry_mask(
+        list(boundary.to_crs(GRID_CRS).geometry),
+        out_shape=(grid.height, grid.width),
+        transform=grid.transform,
+    ).ravel()
+    empty = (counts == 0) | outside
+    with np.errstate(invalid="ignore", divide="ignore"):
+        pcs = (sums / counts[:, None]).astype(np.float32)
+    pcs[empty] = np.nan
+    cube = pcs.T.reshape(k, grid.height, grid.width)
+
+    profile = geotiff_profile(
+        GRID_CRS, grid.transform, grid.width, grid.height, "float32", np.nan
+    )
+    ratio = basis.explained_variance_ratio
+    with rasterio.open(pca_path, "w", **{**profile, "count": k}) as dst:
+        dst.write(cube)
+        dst.update_tags(
+            TESSERA_YEAR=str(args.year),
+            TESSERA_MODEL=basis.model,
+            PCA_FIT_AREA=basis.area,
+            PCA_FIT_PIXELS=str(basis.n_pixels),
+        )
+        for b in range(k):
+            dst.set_band_description(b + 1, f"PC{b + 1}")
+            dst.update_tags(b + 1, EXPLAINED_VARIANCE_RATIO=f"{ratio[b]:.6g}")
+    logger.info("Wrote %s", pca_path)
+
+    nvalid = np.where(outside, -1, counts).astype(np.int32)
+    profile = geotiff_profile(
+        GRID_CRS, grid.transform, grid.width, grid.height, "int32", -1
+    )
+    with rasterio.open(nvalid_path, "w", **profile) as dst:
+        dst.write(nvalid.reshape(1, grid.height, grid.width))
+        dst.set_band_description(1, "used 10 m pixels")
+    logger.info("Wrote %s", nvalid_path)
+
+    covered = counts[~empty]
+    q = np.percentile(covered, [5, 50, 95]).astype(int) if covered.size else [0] * 3
+    logger.info(
+        "%d of %d cells in the area have data; used 10 m pixels per cell: "
+        "5%%=%d, median=%d, 95%%=%d (a full land cell has ~10,000). "
+        "%d pixels dropped for corrupt scales.",
+        covered.size,
+        int((~outside).sum()),
+        *q,
+        n_corrupt,
+    )
+
+
+if __name__ == "__main__":
+    main()
