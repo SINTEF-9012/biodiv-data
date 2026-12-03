@@ -2,7 +2,7 @@
 
 This repository contains scripts to download (or remotely access) globally available covariates to help scale biodiversity predictions from https://github.com/gjearevoll/BioDivMapping.
 
-For now (testing phase), soil properties, canopy height and land evaporation are provided.
+For now (testing phase), soil properties, canopy height, land evaporation and TESSERA Earth embeddings are provided.
 
 Every script takes a coverage area flag, `--trondelag` (Trøndelag county) or `--norway` (mainland Norway, without Svalbard and Jan Mayen). The area appears in output folder and file names, shown as `<area>` below. Boundaries are fetched at runtime from [robhop/fylker-og-kommuner](https://github.com/robhop/fylker-og-kommuner) (see `boundary.py`). Progress is logged with timestamps; long steps log elapsed and remaining time.
 
@@ -34,12 +34,14 @@ Run all commands from the root of this repository. Data lives in three folders (
 ```
 input/                 downloaded source data
 ├── canopy/            ETH canopy height tiles
-└── evaporation/       CCI evaporation NetCDF files
-work/                  cached intermediate files (canopy tile index, cropped evaporation means)
+├── evaporation/       CCI evaporation NetCDF files
+└── tessera/<year>/    TESSERA embedding tiles
+work/                  cached intermediate files (canopy tile index, cropped evaporation means, TESSERA PCA bases)
 output/                final GeoTIFFs, one folder per dataset and area
 ├── canopy_<area>/
 ├── evaporation_<area>/
-└── soilgrids_<area>/
+├── soilgrids_<area>/
+└── tessera_<area>/
 ```
 
 SoilGrids is read remotely, so it has no input folder.
@@ -49,6 +51,7 @@ SoilGrids is read remotely, so it has no input folder.
 - SoilGrids ([Website](https://isric.org/explore/soilgrids), [Viewer](https://soilgrids.org), [Paper 1](https://doi.org/10.5194/soil-7-217-2021), [Paper 2](https://doi.org/10.1016/j.iswcr.2022.08.001), [Paper 3](https://doi.org/10.5194/essd-2024-14), [Data Help](https://docs.isric.org/globaldata/soilgrids/), [Data](https://files.isric.org/soilgrids/latest/data/))
 - ETH Canopy Height ([Website](https://langnico.github.io/globalcanopyheight/), [Viewer](https://nlang.users.earthengine.app/view/global-canopy-height-2020), [Paper](https://www.nature.com/articles/s41559-023-02206-6), [Data Help](https://www.research-collection.ethz.ch/entities/researchdata/2ecca65c-bc7b-4e72-9b62-534d606a062e), [Data](https://libdrive.ethz.ch/index.php/s/cO8or7iOe5dT2Rt))
 - CCI Land Evaporation ([Website](https://climate.esa.int/en/projects/Land-Evaporation/))
+- TESSERA Earth Embeddings ([Website](https://geotessera.org), [Paper](https://arxiv.org/abs/2506.20380), [Code](https://github.com/ucam-eo/geotessera))
 
 ## Prerequisites
 
@@ -178,6 +181,51 @@ To process a single variable, run
 ```sh
 $ uv run evaporation.py --trondelag --var S
 ```
+
+## TESSERA Earth Embeddings
+
+TESSERA provides a 128-dimensional embedding per 10 m pixel and year. The covariates are its principal components, averaged on the 1 km grid. This takes three steps:
+
+1. `tessera_download.py` caches the tiles (0.25 x 0.125 degrees, still quantized, in their UTM zone) in `input/tessera/<year>/`. Already cached tiles are skipped, so rerun it to resume or retry.
+2. `tessera_fit.py` fits a PCA on all 10 m pixels of the area. It streams the tiles one at a time and accumulates the pixel count, mean and centred scatter matrix, so memory stays small and the result equals PCA on all pixels at once. The basis is written to `work/tessera/pca_<area>_<year>.npz`.
+3. `tessera_project.py` projects each 10 m pixel onto the first k components and averages them per 1 km cell.
+
+Only pixels whose centre is inside the area are used, both for the fit and for the cell averages. The sea is therefore left out (lakes are kept), and coastal cells average their land pixels only. Pixels with corrupt quantization scales (above 100) are dropped and counted in the log.
+
+For Trøndelag with 8 components (342 tiles, ~50 GB of cache), run
+
+```sh
+$ uv run tessera_download.py --trondelag
+$ uv run tessera_fit.py --trondelag
+$ uv run tessera_project.py --trondelag --components 8
+```
+
+This generates, in `output/tessera_<area>/`,
+
+| File | Content |
+| ---- | ---- |
+| `tessera_<year>_pca<k>_fit-<fit area>_<area>_1000m.tif` | k bands, PC1 first; each band carries its explained variance ratio |
+| `tessera_<year>_nvalid_<area>_1000m.tif` | Number of 10 m pixels per cell (~10,000 on land) |
+
+The year defaults to 2024 (`--year`). To use a basis fitted on another area, e.g. the Norway basis for Trøndelag, add `--basis work/tessera/pca_norway_2024.npz` to `tessera_project.py`.
+
+### Running on Slurm
+
+Mainland Norway (2,535 tiles, ~350 GB of cache) is meant for a Slurm cluster. The scripts in `slurm/` assume the repository is at `~/src/biodiv-data` and keep data on `/data` and `/yolo` (see `slurm/env.sh`). Once, on the login node:
+
+```sh
+$ bash slurm/setup.sh
+```
+
+Then download (4 array tasks), fit and project, each starting when the previous one has finished:
+
+```sh
+$ jid=$(sbatch --parsable slurm/tessera_download.sbatch --norway)
+$ jid=$(sbatch --parsable --dependency=afterok:$jid slurm/tessera_fit.sbatch --norway)
+$ sbatch --dependency=afterok:$jid slurm/tessera_project.sbatch --norway --components 128
+```
+
+Logs are written to `slurm/logs/`. If some tiles fail to download, the download job fails and the later jobs don't start; resubmit the chain to retry.
 
 ## Development
 
