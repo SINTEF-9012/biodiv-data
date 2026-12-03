@@ -140,7 +140,7 @@ def make_grid(boundary_wgs84: gpd.GeoDataFrame, resolution: int) -> Grid:
     return Grid(transform, int(width), int(height), resolution)
 
 
-def _profile(
+def geotiff_profile(
     crs: object, transform: Affine, width: int, height: int, dtype: str, nodata: float
 ) -> dict[str, object]:
     """Return the GeoTIFF profile used for all outputs.
@@ -287,7 +287,7 @@ def warp_to_grid(
         nodata,
     )
     start = time.monotonic()
-    profile = _profile(
+    profile = geotiff_profile(
         GRID_CRS, grid.transform, grid.width, grid.height, src.dtypes[0], nodata
     )
     with (
@@ -350,7 +350,9 @@ def clip_native(
         src.nodata,
     )
     start = time.monotonic()
-    profile = _profile(src.crs, transform, width, height, src.dtypes[0], src.nodata)
+    profile = geotiff_profile(
+        src.crs, transform, width, height, src.dtypes[0], src.nodata
+    )
     with rasterio.open(out_path, "w", **profile) as dst:
         _copy_masked_blocks(
             src, dst, list(boundary.geometry), offset=(col, row), boundless=True
