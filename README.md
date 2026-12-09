@@ -228,7 +228,7 @@ Source: [GeoTessera documentation, Dataset versions](https://geotessera.readthed
 
 ### Validating the PCA
 
-`tessera_validate.py` checks the streaming fit against scikit-learn's batch PCA on a seeded random subset of the pixels (all pixels don't fit in memory):
+`tessera_validate.py` checks the streaming fit against an exact batch PCA (SVD of the centred data) on a seeded random subset of the pixels (all pixels don't fit in memory):
 
 ```sh
 $ uv run tessera_validate.py --trondelag

@@ -9,7 +9,7 @@ are nested: each pixel gets a uniform random number u and belongs to every
 subset with fraction > u.
 
 Check 1, implementation (largest fraction): the same subset goes through
-batch PCA (scikit-learn, SVD of the centred data) and through the streaming
+batch PCA (SVD of the centred data, via a blockwise QR) and through the streaming
 ``Moments`` of tessera_fit.py, fed tile by tile and strip by strip as in the
 real fit, and once more with the tiles in reverse order. Both see the same
 pixels, so they should agree to rounding error (~1e-10); anything larger is
@@ -39,13 +39,13 @@ import argparse
 import logging
 import os
 import time
+from dataclasses import dataclass
 
 import geopandas as gpd
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy.linalg import subspace_angles
-from sklearn.decomposition import PCA
 
 from boundary import add_area_argument, get_boundary
 from paths import work_dir
@@ -68,6 +68,7 @@ from tessera_fit import Moments, eigen_basis
 logger = logging.getLogger(__name__)
 
 LOG_INTERVAL = 30.0  # seconds between progress messages
+QR_BLOCK_ROWS = 1_000_000  # rows per block in the batch PCA (~1 GB)
 SUBSPACE_KS = (2, 4, 8, 16, 32, 64)  # subspace sizes for principal angles
 N_SCORE_ROWS = 100_000  # subset rows used to compare scores
 
@@ -146,9 +147,63 @@ def sample_tiles(
     return blocks, draws, moments, models.pop()
 
 
-def batch_pca(x: np.ndarray) -> PCA:
-    """Fit scikit-learn's exact PCA (SVD of the centred data)."""
-    return PCA(svd_solver="full").fit(x)
+@dataclass
+class BatchPCA:
+    """Exact PCA of a pixel subset, from the SVD of the centred data.
+
+    Attributes
+    ----------
+    mean_ : numpy.ndarray
+        Mean pixel, ``(N_BANDS,)``.
+    components_ : numpy.ndarray
+        Principal axes as rows, ``(N_BANDS, N_BANDS)``, largest variance first.
+    explained_variance_ : numpy.ndarray
+        Variance along each axis, ``(N_BANDS,)``.
+    """
+
+    mean_: np.ndarray
+    components_: np.ndarray
+    explained_variance_: np.ndarray
+
+    def transform(self, x: np.ndarray) -> np.ndarray:
+        """Return the principal component scores of ``x``."""
+        return (x - self.mean_) @ self.components_.T
+
+
+def batch_pca(x: np.ndarray, block_rows: int = QR_BLOCK_ROWS) -> BatchPCA:
+    """Fit an exact PCA by SVD of the centred data, via a blockwise QR.
+
+    The centred data ``Xc = Q R`` is reduced to its ``(N_BANDS, N_BANDS)``
+    triangular factor ``R`` with Householder QR, one block of rows at a time
+    (``R`` of ``[R_previous; block]``). ``Xc`` and ``R`` have the same right
+    singular vectors and singular values, so the SVD of ``R`` is the SVD of
+    ``Xc``. Unlike one SVD of all of ``Xc``, no LAPACK call sees more than
+    ``2**31`` elements (32-bit LAPACK indices) and no centred copy of ``x``
+    is made. The covariance matrix is never formed.
+
+    Parameters
+    ----------
+    x : numpy.ndarray
+        Pixels, ``(n, N_BANDS)``.
+    block_rows : int
+        Rows per QR block.
+
+    Returns
+    -------
+    BatchPCA
+    """
+    n = len(x)
+    mean = x.mean(axis=0)
+    r = np.empty((0, x.shape[1]))
+    start = last_log = time.monotonic()
+    for i in range(0, n, block_rows):
+        r = np.linalg.qr(np.vstack([r, x[i : i + block_rows] - mean]), mode="r")
+        now = time.monotonic()
+        if now - last_log >= LOG_INTERVAL:
+            log_progress(logger, "Batch PCA (QR)", min(i + block_rows, n), n, start)
+            last_log = now
+    _, s, vt = np.linalg.svd(r)
+    return BatchPCA(mean, vt, s**2 / (n - 1))
 
 
 def abs_cos(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -157,7 +212,7 @@ def abs_cos(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 def check1(
-    x: np.ndarray, batch: PCA, moments: Moments, reverse: Moments
+    x: np.ndarray, batch: BatchPCA, moments: Moments, reverse: Moments
 ) -> pd.DataFrame:
     """Compare streaming and batch PCA on the same pixels, and log a summary.
 
@@ -165,7 +220,7 @@ def check1(
     ----------
     x : numpy.ndarray
         The subset, ``(n, N_BANDS)``.
-    batch : sklearn.decomposition.PCA
+    batch : BatchPCA
         Batch PCA of ``x``.
     moments, reverse : Moments
         Streaming moments of ``x`` in tile order and in reverse tile order.
@@ -223,7 +278,7 @@ def check1(
 
 
 def check2(
-    x: np.ndarray, u: np.ndarray, fractions: list[float], largest: PCA, full: Basis
+    x: np.ndarray, u: np.ndarray, fractions: list[float], largest: BatchPCA, full: Basis
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Compare batch PCA on each subset with the full streaming basis.
 
@@ -235,7 +290,7 @@ def check2(
         Uniform number of each row of ``x``.
     fractions : list of float
         Subset fractions, ascending; the last one is all of ``x``.
-    largest : sklearn.decomposition.PCA
+    largest : BatchPCA
         Batch PCA of all of ``x``.
     full : Basis
         Streaming basis fitted on all pixels.
