@@ -40,6 +40,9 @@ from paths import input_dir, work_dir
 
 logger = logging.getLogger(__name__)
 
+# TESSERA release (model 1.1, variant dclimate), pinned rather than relying on
+# the geotessera default; releases have incompatible feature spaces.
+STORE_URL = "https://data.source.coop/tessera/tessera/zarr/v1.1-dclimate"
 N_BANDS = 128
 DEFAULT_YEAR = 2024
 # Tile size in degrees. 0.25 divides the 6-degree UTM zones, so a tile never

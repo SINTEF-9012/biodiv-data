@@ -28,6 +28,7 @@ from boundary import add_area_argument, get_boundary
 from progress import log_progress
 from tessera import (
     N_BANDS,
+    STORE_URL,
     Tile,
     add_year_argument,
     is_cached,
@@ -162,7 +163,7 @@ def main() -> None:
         return
     os.makedirs(os.path.dirname(tile_paths(todo[0], args.year)[0]), exist_ok=True)
 
-    gt = GeoTesseraZarr()
+    gt = GeoTesseraZarr(store_url=STORE_URL)
     if args.year not in gt.years:
         raise SystemExit(f"Year {args.year} not in the store; available: {gt.years}")
 
