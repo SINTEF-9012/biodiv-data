@@ -237,7 +237,7 @@ $ uv run tessera_validate.py --trondelag
 - Check 1 runs batch and streaming PCA on the same subset (1% by default, ~22 GB of memory). They should agree to rounding error (~1e-10), also when the tiles are fed in reverse order.
 - Check 2 compares batch PCA on subsets of 0.25%, 0.5% and 1% with the basis fitted on all pixels. Differences here are sampling noise. Components with nearly equal variance can swap or rotate between fits, so whole subspaces of the first k components are also compared with principal angles.
 
-Results (CSVs and `validation.png`) go to `work/tessera/validation/<area>_<year>/`. The script needs the dev dependencies (scikit-learn, matplotlib).
+Results (CSVs and `validation.png`) go to `work/tessera/validation/<area>_<year>/`. The script needs the dev dependency matplotlib.
 
 ### Running on Slurm
 

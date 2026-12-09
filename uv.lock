@@ -313,7 +313,6 @@ dev = [
     { name = "matplotlib" },
     { name = "mypy" },
     { name = "pandas-stubs" },
-    { name = "scikit-learn" },
     { name = "types-requests" },
     { name = "types-shapely" },
 ]
@@ -339,7 +338,6 @@ dev = [
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "mypy", specifier = ">=2.4.1" },
     { name = "pandas-stubs", specifier = ">=3.1.0.261029" },
-    { name = "scikit-learn", specifier = ">=1.9.1" },
     { name = "types-requests", specifier = ">=2.33.0.20261030" },
     { name = "types-shapely", specifier = ">=2.2.0.20261122" },
 ]

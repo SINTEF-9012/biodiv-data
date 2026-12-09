@@ -24,7 +24,6 @@ dev = [
     "matplotlib>=3.11.2",
     "mypy>=2.4.1",
     "pandas-stubs>=3.1.0.261029",
-    "scikit-learn>=1.9.1",
     "types-requests>=2.33.0.20261030",
     "types-shapely>=2.2.0.20261122",
 ]
@@ -37,5 +36,5 @@ warn_unused_ignores = true
 
 # No type stubs available for these libraries.
 [[tool.mypy.overrides]]
-module = ["affine.*", "rasterio.*", "geopandas.*", "rioxarray.*", "geotessera.*", "scipy.*", "sklearn.*"]
+module = ["affine.*", "rasterio.*", "geopandas.*", "rioxarray.*", "geotessera.*", "scipy.*"]
 ignore_missing_imports = true
