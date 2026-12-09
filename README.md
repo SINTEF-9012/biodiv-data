@@ -209,6 +209,21 @@ This generates, in `output/tessera_<area>/`,
 
 The year defaults to 2024 (`--year`). To use a basis fitted on another area, e.g. the Norway basis for Trøndelag, add `--basis work/tessera/pca_norway_2024.npz` to `tessera_project.py`.
 
+### Which TESSERA release
+
+We use model version 1.1, variant `dclimate`, read from the Zarr store `https://data.source.coop/tessera/tessera/zarr/v1.1-dclimate`. The store URL is pinned in `tessera.py` (`STORE_URL`), so a geotessera update cannot change the release silently. Each tile records the store and model version in its GeoTIFF tags (`TESSERA_STORE`, `TESSERA_MODEL`), and the PCA basis records the model version as well.
+
+Every version and variant was trained separately and has its own 128-dimensional feature space. Never mix them in one area, fit or model. Tiles, PCA bases and covariates from different releases cannot be compared.
+
+| Version / variant | Use here? | Why |
+|---|---|---|
+| 1.1 / `dclimate` | yes | The full global v1.1 run, recommended for new work. Compared with 1.0 it has fewer seams (e.g. along the edges of Sentinel-1 orbit coverage), more stable embeddings across years, and full coastal coverage thanks to a 20 km inference buffer. |
+| 1.0 / `vultr` | no | The frozen legacy line, only for reproducing earlier work (e.g. biodiv-gfm used it). |
+| 1.1 / `cambridge` | no | Cambridge's early test embeddings. Superseded by `dclimate`. |
+| 2.0 / `2B-L~beta*` | no | A new model family, still an experimental beta with incomplete coverage. Worth evaluating later; switching to it means downloading, fitting and projecting everything again. |
+
+Source: the GeoTessera documentation on dataset versions and variants ([Code](https://github.com/ucam-eo/geotessera)).
+
 ### Validating the PCA
 
 `tessera_validate.py` checks the streaming fit against scikit-learn's batch PCA on a seeded random subset of the pixels (all pixels don't fit in memory):
