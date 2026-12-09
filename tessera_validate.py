@@ -27,7 +27,8 @@ Writes to work/tessera/validation/<area>_<year>/:
     check2_subspaces.csv       largest principal angle per fraction and k
     validation.png             scree plots, |cos| and principal angles
 
-Memory: about 3 x fraction x pixels x 1 KB (1 % of Trøndelag: ~13 GB).
+Memory: about 5 x fraction x pixels x 1 KB, measured (1 % of Trøndelag:
+~22 GB; 0.25 % of mainland Norway: ~42 GB).
 
 Usage:
     uv run tessera_validate.py --trondelag
