@@ -12,6 +12,11 @@ the covariance is eigendecomposed.
 The basis (mean, components, explained variance) is written to
 work/tessera/pca_<area>_<year>.npz, for tessera_project.py.
 
+Every --checkpoint-minutes the sums and the finished tiles are saved to
+work/tessera/fit_<area>_<year>.state.npz. If the job is killed, rerun the
+same command to continue; the result is the same as an uninterrupted run.
+The checkpoint is removed once the basis is written.
+
 Usage:
     uv run tessera_fit.py --trondelag
     uv run tessera_fit.py --norway
@@ -25,18 +30,23 @@ import time
 import numpy as np
 
 from boundary import add_area_argument, get_boundary
+from paths import work_dir
 from progress import log_progress
 from tessera import (
     MAX_SCALE,
     N_BANDS,
     Basis,
+    Checkpoint,
+    add_run_arguments,
     add_year_argument,
     basis_path,
     cached_tiles,
     iter_pixels,
     pixel_mask,
     read_tile,
+    spread_tiles,
     tiles_for_boundary,
+    tiles_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -152,11 +162,7 @@ def main() -> None:
         default=MAX_SCALE,
         help="Drop pixels with a larger (corrupt) scale (default: %(default)s)",
     )
-    parser.add_argument(
-        "--skip-missing",
-        action="store_true",
-        help="Leave out tiles that are not cached instead of failing (for testing)",
-    )
+    add_run_arguments(parser)
     args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO,
@@ -169,29 +175,74 @@ def main() -> None:
 
     boundary = get_boundary(args.area)
     tiles = cached_tiles(tiles_for_boundary(boundary), args.year, args.skip_missing)
+    tiles = spread_tiles(tiles, args.max_tiles)
     if not tiles:
         raise SystemExit("No cached tiles to fit on.")
 
+    checkpoint = Checkpoint(
+        os.path.join(work_dir("tessera"), f"fit_{args.area}_{args.year}.state.npz"),
+        {
+            "script": "tessera_fit",
+            "area": args.area,
+            "year": str(args.year),
+            "max_scale": repr(args.max_scale),
+            "tiles": tiles_id(tiles),
+        },
+        args.checkpoint_minutes,
+        args.restart,
+    )
     moments = Moments(N_BANDS)
-    models = set()
+    models: set[str] = set()
     n_corrupt = 0
+    done: set[str] = set()
+    state = checkpoint.load()
+    if state is not None:
+        arrays, done = state
+        moments.n = int(arrays["n"])
+        moments.mean = arrays["mean"]
+        moments.m2 = arrays["m2"]
+        n_corrupt = int(arrays["n_corrupt"])
+        models = set(arrays["models"].tolist())
+    todo = [t for t in tiles if t.name not in done]
+    logger.info("%d of %d tile(s) to process", len(todo), len(tiles))
+
+    def save() -> None:
+        checkpoint.save(
+            done,
+            {
+                "n": np.array(moments.n),
+                "mean": moments.mean,
+                "m2": moments.m2,
+                "n_corrupt": np.array(n_corrupt),
+                "models": np.array(sorted(models)),
+            },
+        )
+
     start = last_log = time.monotonic()
-    for done, tile in enumerate(tiles, start=1):
+    for i, tile in enumerate(todo, start=1):
         data = read_tile(tile, args.year)
         models.add(data.model)
         mask, corrupt = pixel_mask(tile, data, boundary, args.max_scale)
         n_corrupt += corrupt
         for x, _, _ in iter_pixels(data, mask):
             moments.add(x)
+        done.add(tile.name)
         now = time.monotonic()
-        if now - last_log >= LOG_INTERVAL or done == len(tiles):
-            log_progress(logger, "Tiles", done, len(tiles), start)
+        if now - last_log >= LOG_INTERVAL or i == len(todo):
+            log_progress(logger, "Tiles", i, len(todo), start)
             logger.info(
-                "  %d pixels so far, %d dropped for corrupt scales",
+                "  %d of %d tile(s) done in all; %d pixels, %d dropped for "
+                "corrupt scales",
+                len(done),
+                len(tiles),
                 moments.n,
                 n_corrupt,
             )
             last_log = now
+        if checkpoint.due() and i < len(todo):
+            save()
+    if todo:
+        save()  # keep the sums if anything below fails
 
     if len(models) != 1:
         raise SystemExit(f"Tiles come from different TESSERA models: {models}")
@@ -215,6 +266,7 @@ def main() -> None:
         basis.n_pixels,
         n_corrupt,
     )
+    checkpoint.remove()
 
 
 if __name__ == "__main__":
