@@ -6,8 +6,8 @@
 #SBATCH --job-name=bd-tessera-download
 #SBATCH --partition long
 #SBATCH --array=0-3
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=32G
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=8G
 #SBATCH --time=2-00:00:00
 #SBATCH --output=/home/volkerh/src/biodiv-data/slurm/logs/%x-%A_%a.out
 set -euo pipefail

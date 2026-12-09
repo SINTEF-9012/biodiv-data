@@ -3,10 +3,10 @@
 # grid (CPU):
 #   sbatch slurm/tessera_project.sbatch --norway --components 128 [--basis ...]
 #SBATCH --job-name=bd-tessera-project
-#SBATCH --partition long
-#SBATCH --cpus-per-task=8
+#SBATCH --partition sintef
+#SBATCH --cpus-per-task=1
 #SBATCH --mem=16G
-#SBATCH --time=1-00:00:00
+#SBATCH --time=08:00:00
 #SBATCH --output=/home/volkerh/src/biodiv-data/slurm/logs/%x-%j.out
 set -euo pipefail
 source /home/volkerh/src/biodiv-data/slurm/env.sh

@@ -7,10 +7,10 @@
 #   sbatch slurm/tessera_validate.sbatch --norway --fractions 0.001 0.002 0.0025
 # Override the memory with sbatch --mem=... if needed.
 #SBATCH --job-name=bd-tessera-validate
-#SBATCH --partition long
-#SBATCH --cpus-per-task=8
+#SBATCH --partition sintef
+#SBATCH --cpus-per-task=4
 #SBATCH --mem=64G
-#SBATCH --time=1-00:00:00
+#SBATCH --time=08:00:00
 #SBATCH --output=/home/volkerh/src/biodiv-data/slurm/logs/%x-%j.out
 set -euo pipefail
 source /home/volkerh/src/biodiv-data/slurm/env.sh
