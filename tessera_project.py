@@ -13,6 +13,11 @@ area are nodata.
 Memory holds one tile plus the per-cell sums (cells x k float64; ~1.8 GB for
 mainland Norway with k = 128).
 
+Every --checkpoint-minutes the per-cell sums and the finished tiles are saved
+to work/tessera/project_<area>_<year>_pca<k>_fit-<fit area>.state.npz (as
+large as the sums). If the job is killed, rerun the same command to
+continue. The checkpoint is removed once the outputs are written.
+
 Writes to output/tessera_<area>/:
     tessera_<year>_pca<k>_fit-<fit area>_<area>_1000m.tif   k bands, PC1 first
     tessera_<year>_nvalid_<area>_1000m.tif                  used pixels per cell
@@ -25,6 +30,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import logging
 import os
 import time
@@ -35,19 +41,23 @@ from rasterio.features import geometry_mask
 
 from boundary import add_area_argument, get_boundary
 from grid import GRID_CRS, Grid, geotiff_profile, make_grid
-from paths import output_dir
+from paths import output_dir, work_dir
 from progress import log_progress
 from tessera import (
     MAX_SCALE,
     N_BANDS,
     Basis,
+    Checkpoint,
+    add_run_arguments,
     add_year_argument,
     basis_path,
     cached_tiles,
     iter_pixels,
     pixel_mask,
     read_tile,
+    spread_tiles,
     tiles_for_boundary,
+    tiles_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -117,11 +127,7 @@ def main() -> None:
         default=MAX_SCALE,
         help="Drop pixels with a larger (corrupt) scale (default: %(default)s)",
     )
-    parser.add_argument(
-        "--skip-missing",
-        action="store_true",
-        help="Leave out tiles that are not cached instead of failing (for testing)",
-    )
+    add_run_arguments(parser)
     args = parser.parse_args()
     if not 1 <= args.components <= N_BANDS:
         parser.error(f"--components must be between 1 and {N_BANDS}")
@@ -157,13 +163,47 @@ def main() -> None:
     boundary = get_boundary(args.area)
     grid = make_grid(boundary, RESOLUTION)
     tiles = cached_tiles(tiles_for_boundary(boundary), args.year, args.skip_missing)
+    tiles = spread_tiles(tiles, args.max_tiles)
     sums = np.zeros((grid.height * grid.width, k))
     counts = np.zeros(grid.height * grid.width, np.int64)
     logger.info("Per-cell sums: %.2f GB", sums.nbytes / 1e9)
 
+    basis_id = hashlib.sha1(mean.tobytes() + components.tobytes()).hexdigest()[:16]
+    checkpoint = Checkpoint(
+        os.path.join(
+            work_dir("tessera"),
+            f"project_{args.area}_{args.year}_pca{k}_fit-{basis.area}.state.npz",
+        ),
+        {
+            "script": "tessera_project",
+            "area": args.area,
+            "year": str(args.year),
+            "components": str(k),
+            "basis": basis_id,
+            "grid": f"{grid.width}x{grid.height}",
+            "max_scale": repr(args.max_scale),
+            "tiles": tiles_id(tiles),
+        },
+        args.checkpoint_minutes,
+        args.restart,
+    )
     n_corrupt = 0
+    done: set[str] = set()
+    state = checkpoint.load()
+    if state is not None:
+        arrays, done = state
+        sums, counts = arrays["sums"], arrays["counts"]
+        n_corrupt = int(arrays["n_corrupt"])
+    todo = [t for t in tiles if t.name not in done]
+    logger.info("%d of %d tile(s) to process", len(todo), len(tiles))
+
+    def save() -> None:
+        checkpoint.save(
+            done, {"sums": sums, "counts": counts, "n_corrupt": np.array(n_corrupt)}
+        )
+
     start = last_log = time.monotonic()
-    for done, tile in enumerate(tiles, start=1):
+    for i, tile in enumerate(todo, start=1):
         data = read_tile(tile, args.year)
         if data.model != basis.model:
             raise SystemExit(
@@ -174,10 +214,16 @@ def main() -> None:
         for x, gx, gy in iter_pixels(data, mask, coords=True):
             assert gx is not None and gy is not None
             accumulate(sums, counts, grid, (x - mean) @ components, gx, gy)
+        done.add(tile.name)
         now = time.monotonic()
-        if now - last_log >= LOG_INTERVAL or done == len(tiles):
-            log_progress(logger, "Tiles", done, len(tiles), start)
+        if now - last_log >= LOG_INTERVAL or i == len(todo):
+            log_progress(logger, "Tiles", i, len(todo), start)
+            logger.info("  %d of %d tile(s) done in all", len(done), len(tiles))
             last_log = now
+        if checkpoint.due() and i < len(todo):
+            save()
+    if todo:
+        save()  # keep the sums if writing the outputs fails
 
     outside = geometry_mask(
         list(boundary.to_crs(GRID_CRS).geometry),
@@ -227,6 +273,7 @@ def main() -> None:
         *q,
         n_corrupt,
     )
+    checkpoint.remove()
 
 
 if __name__ == "__main__":
