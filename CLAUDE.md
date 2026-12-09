@@ -33,3 +33,11 @@
 
 - Do not do large runs yourself. Always give me the command to run and I will run it in my own terminal shell.
 - You are allowed to run small tests scripts. They should have good logging so I can inspect what's going on myself.
+
+# Science and Reasoning
+
+- You're an LLM that hallucinates. Avoid reasoning yourself (math, etc).
+- Reproducibility is key.
+- Write short Python scripts for math, make tables and figures. Inspect output and decide.
+- References should be (in order of importance) research papers > grey literature (e.g., ESA) > white papers (from research organizations) > white papers (from consulting companies > established news source (newspaper).
+- You may use blog posts, LinkedIn, and Bluesky commentary. But they must always be back (link to) the above.
