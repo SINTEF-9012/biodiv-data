@@ -222,7 +222,7 @@ Every version and variant was trained separately and has its own 128-dimensional
 | 1.1 / `cambridge` | no | Cambridge's early test embeddings. Superseded by `dclimate`. |
 | 2.0 / `2B-L~beta*` | no | A new model family, still an experimental beta with incomplete coverage. Worth evaluating later; switching to it means downloading, fitting and projecting everything again. |
 
-Source: the GeoTessera documentation on dataset versions and variants ([Code](https://github.com/ucam-eo/geotessera)).
+Source: [GeoTessera documentation, Dataset versions](https://geotessera.readthedocs.io/en/latest/#dataset-versions).
 
 ### Validating the PCA
 
