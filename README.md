@@ -246,6 +246,8 @@ $ sbatch slurm/tessera_validate.sbatch --norway --fractions 0.001 0.002 0.0025
 
 Logs are written to `slurm/logs/`. If some tiles fail to download, the download job fails and the later jobs don't start; resubmit the chain to retry.
 
+The fit and projection save a checkpoint every 10 minutes (`--checkpoint-minutes`) in `work/tessera/`. If a job is killed, resubmit the same command and it continues from the last checkpoint; the result is the same as an uninterrupted run. A checkpoint is only used with the same parameters (otherwise the script stops; `--restart` starts over), and it is removed once the outputs are written.
+
 ## Development
 
 `uv sync` also installs the dev dependencies (MyPy and type stubs). Code uses PEP 484 type annotations on all functions; check them with
