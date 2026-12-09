@@ -209,6 +209,19 @@ This generates, in `output/tessera_<area>/`,
 
 The year defaults to 2024 (`--year`). To use a basis fitted on another area, e.g. the Norway basis for Trøndelag, add `--basis work/tessera/pca_norway_2024.npz` to `tessera_project.py`.
 
+### Validating the PCA
+
+`tessera_validate.py` checks the streaming fit against scikit-learn's batch PCA on a seeded random subset of the pixels (all pixels don't fit in memory):
+
+```sh
+$ uv run tessera_validate.py --trondelag
+```
+
+- Check 1 runs batch and streaming PCA on the same subset (1% by default, ~13 GB of memory). They should agree to rounding error (~1e-10), also when the tiles are fed in reverse order.
+- Check 2 compares batch PCA on subsets of 0.25%, 0.5% and 1% with the basis fitted on all pixels. Differences here are sampling noise. Components with nearly equal variance can swap or rotate between fits, so whole subspaces of the first k components are also compared with principal angles.
+
+Results (CSVs and `validation.png`) go to `work/tessera/validation/<area>_<year>/`. The script needs the dev dependencies (scikit-learn, matplotlib).
+
 ### Running on Slurm
 
 Mainland Norway (2,535 tiles, ~350 GB of cache) is meant for a Slurm cluster. The scripts in `slurm/` assume the repository is at `~/src/biodiv-data` and keep data on `/data` and `/yolo` (see `slurm/env.sh`). Once, on the login node:
