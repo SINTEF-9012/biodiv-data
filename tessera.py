@@ -17,11 +17,15 @@ only used there.
 """
 
 import argparse
+import hashlib
+import json
 import logging
 import math
 import os
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
@@ -45,6 +49,7 @@ DLAT = 0.125
 # Scales above this are corrupt (seen up to ~1e28); such pixels are dropped.
 MAX_SCALE = 100.0
 STRIP_ROWS = 256  # rows dequantized at a time
+CHECKPOINT_MINUTES = 10.0  # default minutes between checkpoints
 
 
 @dataclass(frozen=True)
@@ -138,6 +143,171 @@ def parse_shard(value: str) -> tuple[int, int]:
     if not 0 <= i < n:
         raise argparse.ArgumentTypeError(f"need 0 <= i < n, got {value!r}")
     return i, n
+
+
+def add_run_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the checkpoint and testing flags shared by fit and project.
+
+    Adds ``--checkpoint-minutes``, ``--restart``, ``--max-tiles`` and
+    ``--skip-missing``.
+
+    Parameters
+    ----------
+    parser : argparse.ArgumentParser
+        Parser to add the flags to.
+    """
+    parser.add_argument(
+        "--checkpoint-minutes",
+        type=float,
+        default=CHECKPOINT_MINUTES,
+        help="Minutes between checkpoints (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--restart",
+        action="store_true",
+        help="Ignore an existing checkpoint and start from the first tile",
+    )
+    parser.add_argument(
+        "--max-tiles",
+        type=int,
+        default=None,
+        help="Use only this many tiles, spread over the area (for testing)",
+    )
+    parser.add_argument(
+        "--skip-missing",
+        action="store_true",
+        help="Leave out tiles that are not cached instead of failing (for testing)",
+    )
+
+
+def spread_tiles(tiles: list[Tile], n: int | None) -> list[Tile]:
+    """Return ``n`` tiles spread evenly over the list (all if ``n`` is None).
+
+    Parameters
+    ----------
+    tiles : list of Tile
+        Tiles to choose from.
+    n : int or None
+        Number of tiles wanted.
+
+    Returns
+    -------
+    list of Tile
+        The chosen tiles, in their original order.
+    """
+    if n is None or n >= len(tiles):
+        return tiles
+    chosen = tiles[:: len(tiles) // n][:n]
+    logger.warning("Using %d of %d tiles only (for testing)", len(chosen), len(tiles))
+    return chosen
+
+
+def tiles_id(tiles: list[Tile]) -> str:
+    """Return a short fingerprint of a tile list, to tie checkpoints to it."""
+    names = ",".join(t.name for t in tiles)
+    return hashlib.sha1(names.encode()).hexdigest()[:16]
+
+
+class Checkpoint:
+    """Timed, atomic checkpoints of a run over tiles.
+
+    The running sums and the names of the finished tiles are written
+    together to one file, under a temporary name that is then renamed, so a
+    kill at any point leaves the previous checkpoint intact and no tile is
+    ever counted twice or left out.
+
+    Parameters
+    ----------
+    path : str
+        Checkpoint file (``.npz``).
+    meta : dict of str to str
+        Run parameters. Loading a checkpoint written with other values fails.
+    minutes : float
+        Minutes between checkpoints.
+    restart : bool
+        Ignore an existing checkpoint.
+    """
+
+    def __init__(
+        self, path: str, meta: dict[str, str], minutes: float, restart: bool
+    ) -> None:
+        self.path = path
+        self.meta = json.dumps(meta, sort_keys=True)
+        self.interval = 60.0 * minutes
+        self.restart = restart
+        self.last = time.monotonic()
+
+    def load(self) -> tuple[dict[str, np.ndarray], set[str]] | None:
+        """Read the checkpoint, if any.
+
+        Returns
+        -------
+        tuple or None
+            ``(arrays, done)``: the saved arrays and the names of the
+            finished tiles, or None if there is no checkpoint (or
+            ``restart`` is set).
+
+        Raises
+        ------
+        SystemExit
+            If the checkpoint was written with other run parameters.
+        """
+        if not os.path.exists(self.path):
+            return None
+        if self.restart:
+            logger.warning("Ignoring checkpoint %s (--restart)", self.path)
+            return None
+        with np.load(self.path) as z:
+            meta = str(z["meta"])
+            if meta != self.meta:
+                raise SystemExit(
+                    f"Checkpoint {self.path} is from a run with other parameters "
+                    f"({meta}, now {self.meta}). Use --restart to start over."
+                )
+            done = set(z["done"].tolist())
+            arrays = {k: z[k] for k in z.files if k not in ("meta", "done")}
+        logger.info("Resuming from %s: %d tile(s) already done", self.path, len(done))
+        return arrays, done
+
+    def due(self) -> bool:
+        """Return True if a checkpoint is due."""
+        return time.monotonic() - self.last >= self.interval
+
+    def save(self, done: set[str], arrays: dict[str, np.ndarray]) -> None:
+        """Write a checkpoint.
+
+        Parameters
+        ----------
+        done : set of str
+            Names of the finished tiles.
+        arrays : dict of str to numpy.ndarray
+            Running sums and counters.
+        """
+        start = time.monotonic()
+        tmp = self.path + ".tmp"
+        with open(tmp, "wb") as f:
+            payload: dict[str, Any] = {
+                "meta": self.meta,
+                "done": np.array(sorted(done)),
+                **arrays,
+            }
+            np.savez(f, **payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.path)
+        self.last = time.monotonic()
+        logger.info(
+            "Checkpoint: %d tile(s) done, saved to %s in %.1fs",
+            len(done),
+            self.path,
+            self.last - start,
+        )
+
+    def remove(self) -> None:
+        """Delete the checkpoint once the outputs are written."""
+        if os.path.exists(self.path):
+            os.remove(self.path)
+            logger.info("Removed checkpoint %s", self.path)
 
 
 def tiles_for_boundary(boundary_wgs84: gpd.GeoDataFrame) -> list[Tile]:
