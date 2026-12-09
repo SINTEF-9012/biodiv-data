@@ -217,7 +217,7 @@ The year defaults to 2024 (`--year`). To use a basis fitted on another area, e.g
 $ uv run tessera_validate.py --trondelag
 ```
 
-- Check 1 runs batch and streaming PCA on the same subset (1% by default, ~13 GB of memory). They should agree to rounding error (~1e-10), also when the tiles are fed in reverse order.
+- Check 1 runs batch and streaming PCA on the same subset (1% by default, ~22 GB of memory). They should agree to rounding error (~1e-10), also when the tiles are fed in reverse order.
 - Check 2 compares batch PCA on subsets of 0.25%, 0.5% and 1% with the basis fitted on all pixels. Differences here are sampling noise. Components with nearly equal variance can swap or rotate between fits, so whole subspaces of the first k components are also compared with principal angles.
 
 Results (CSVs and `validation.png`) go to `work/tessera/validation/<area>_<year>/`. The script needs the dev dependencies (scikit-learn, matplotlib).
@@ -236,6 +236,12 @@ Then download (4 array tasks), fit and project, each starting when the previous 
 $ jid=$(sbatch --parsable slurm/tessera_download.sbatch --norway)
 $ jid=$(sbatch --parsable --dependency=afterok:$jid slurm/tessera_fit.sbatch --norway)
 $ sbatch --dependency=afterok:$jid slurm/tessera_project.sbatch --norway --components 128
+```
+
+To validate the fit, use smaller fractions for Norway (memory is ~5 x the subset; 1% of Norway would need ~170 GB):
+
+```sh
+$ sbatch slurm/tessera_validate.sbatch --norway --fractions 0.001 0.002 0.0025
 ```
 
 Logs are written to `slurm/logs/`. If some tiles fail to download, the download job fails and the later jobs don't start; resubmit the chain to retry.
