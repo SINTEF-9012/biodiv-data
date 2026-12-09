@@ -211,7 +211,9 @@ The year defaults to 2024 (`--year`). To use a basis fitted on another area, e.g
 
 ### Which TESSERA release
 
-We use model version 1.1, variant `dclimate`, read from the Zarr store `https://data.source.coop/tessera/tessera/zarr/v1.1-dclimate`. The store URL is pinned in `tessera.py` (`STORE_URL`), so a geotessera update cannot change the release silently. Each tile records the store and model version in its GeoTIFF tags (`TESSERA_STORE`, `TESSERA_MODEL`), and the PCA basis records the model version as well.
+We use model version 1.1, variant `dclimate`, read from the Zarr store `https://data.source.coop/tessera/tessera/zarr/v1.1-dclimate`. The store URL is pinned in `tessera.py` (`STORE_URL`), so a geotessera update cannot change the release silently.
+
+Access is plain Zarr (v3, one group per UTM zone), not the deprecated per-tile NPY files and not the Icechunk copy of the same data (geotessera only uses Icechunk for locations ending in `.icechunk`; we need no versioned snapshots). The store is read only by `tessera_download.py`; the fit and projection read the cached GeoTIFFs in `input/tessera/<year>/`. Each tile records the store and model version in its GeoTIFF tags (`TESSERA_STORE`, `TESSERA_MODEL`), and the PCA basis records the model version as well.
 
 Every version and variant was trained separately and has its own 128-dimensional feature space. Never mix them in one area, fit or model. Tiles, PCA bases and covariates from different releases cannot be compared.
 
