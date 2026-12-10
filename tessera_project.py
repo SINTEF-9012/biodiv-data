@@ -1,26 +1,33 @@
 #!/usr/bin/env python3
 """
-Project 10 m TESSERA pixels onto a PCA basis and average them on the 1 km grid.
+Project 10 m TESSERA pixels onto a PCA basis and summarise them on the 1 km grid.
 
 Every used 10 m pixel (centre inside the area, not no-data, not corrupt) is
 projected onto the first k principal components of the basis from
-tessera_fit.py, and the projected values are averaged over the pixels whose
-centre falls in each cell of the common EPSG:25833 grid (see grid.py). The
-sea is outside the area, so coastal cells average their land (and lake)
-pixels only. As in the other datasets, cells whose centre is outside the
-area are nodata.
+tessera_fit.py. Per cell of the common EPSG:25833 grid (see grid.py), the
+mean and the standard deviation of the projected values are taken over the
+pixels whose centre falls in the cell. The mean says what the cell is like
+on average, the standard deviation how mixed it is. The standard deviation
+is the population one (ddof = 0), from the per-cell sums of values and
+squared values; cells with fewer than 2 pixels have none. The sea is
+outside the area, so coastal cells summarise their land (and lake) pixels
+only. As in the other datasets, cells whose centre is outside the area are
+nodata.
 
-Memory holds one tile plus the per-cell sums (cells x k float64; ~1.8 GB for
-mainland Norway with k = 128).
+Memory holds one tile plus the per-cell sums and sums of squares (2 x cells
+x k float64; ~3.6 GB for mainland Norway with k = 128).
 
-Every --checkpoint-minutes the per-cell sums and the finished tiles are saved
-to work/tessera/project_<area>_<year>_pca<k>_fit-<fit area>.state.npz (as
-large as the sums). If the job is killed, rerun the same command to
-continue. The checkpoint is removed once the outputs are written.
+Every --checkpoint-minutes the per-cell sums, sums of squares and the
+finished tiles are saved to
+work/tessera/project_<area>_<year>_pca<k>_fit-<fit area>.state.npz (~3.6 GB
+for Norway). If the job is killed, rerun the same command to continue.
+Checkpoints from before the standard deviation was added are refused
+(--restart). The checkpoint is removed once the outputs are written.
 
 Writes to output/tessera_<area>/:
-    tessera_<year>_pca<k>_fit-<fit area>_<area>_1000m.tif   k bands, PC1 first
-    tessera_<year>_nvalid_<area>_1000m.tif                  used pixels per cell
+    tessera_<year>_pca<k>_mean_fit-<fit area>_<area>_1000m.tif  k bands, PC1 first
+    tessera_<year>_pca<k>_std_fit-<fit area>_<area>_1000m.tif   k bands, PC1 first
+    tessera_<year>_nvalid_<area>_1000m.tif                      used pixels per cell
 
 Usage:
     uv run tessera_project.py --trondelag --components 8
@@ -68,6 +75,7 @@ LOG_INTERVAL = 30.0  # seconds between progress messages
 
 def accumulate(
     sums: np.ndarray,
+    squares: np.ndarray,
     counts: np.ndarray,
     grid: Grid,
     values: np.ndarray,
@@ -78,8 +86,9 @@ def accumulate(
 
     Parameters
     ----------
-    sums : numpy.ndarray
-        Per-cell sums, shape ``(height * width, k)``; updated in place.
+    sums, squares : numpy.ndarray
+        Per-cell sums of the values and of their squares, shape
+        ``(height * width, k)``; updated in place.
     counts : numpy.ndarray
         Per-cell counts, shape ``(height * width,)``; updated in place.
     grid : Grid
@@ -100,11 +109,58 @@ def accumulate(
     if uniq.size == 0:
         return
     sums[uniq] += np.add.reduceat(values, starts, axis=0)
+    squares[uniq] += np.add.reduceat(values**2, starts, axis=0)
     counts[uniq] += n
 
 
+def write_components(
+    path: str,
+    values: np.ndarray,
+    statistic: str,
+    grid: Grid,
+    basis: Basis,
+    year: int,
+) -> None:
+    """Write per-cell statistics of the k components as a k-band GeoTIFF.
+
+    Parameters
+    ----------
+    path : str
+        Output file.
+    values : numpy.ndarray
+        ``(cells, k)``, NaN for nodata.
+    statistic : str
+        Name of the statistic, for the tags and band descriptions.
+    grid : Grid
+        Output grid.
+    basis : Basis
+        The basis the values were projected onto.
+    year : int
+        TESSERA year.
+    """
+    k = values.shape[1]
+    cube = values.astype(np.float32).T.reshape(k, grid.height, grid.width)
+    profile = geotiff_profile(
+        GRID_CRS, grid.transform, grid.width, grid.height, "float32", np.nan
+    )
+    ratio = basis.explained_variance_ratio
+    with rasterio.open(path, "w", **{**profile, "count": k}) as dst:
+        dst.write(cube)
+        dst.update_tags(
+            STATISTIC=statistic,
+            TESSERA_YEAR=str(year),
+            TESSERA_MODEL=basis.model,
+            PCA_FIT_AREA=basis.area,
+            PCA_FIT_PIXELS=str(basis.n_pixels),
+        )
+        for b in range(k):
+            dst.set_band_description(b + 1, f"PC{b + 1} {statistic}")
+            dst.update_tags(b + 1, EXPLAINED_VARIANCE_RATIO=f"{ratio[b]:.6g}")
+    logger.info("Wrote %s", path)
+
+
 def main() -> None:
-    """Project the chosen area's pixels and write the k-band grid."""
+    """Project the chosen area's pixels and write the k-band grids."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -156,7 +212,7 @@ def main() -> None:
     os.makedirs(out_dir, exist_ok=True)
     tag = f"{args.area}_{RESOLUTION}m"
     pca_path = os.path.join(
-        out_dir, f"tessera_{args.year}_pca{k}_fit-{basis.area}_{tag}.tif"
+        out_dir, f"tessera_{args.year}_pca{k}_{{}}_fit-{basis.area}_{tag}.tif"
     )
     nvalid_path = os.path.join(out_dir, f"tessera_{args.year}_nvalid_{tag}.tif")
 
@@ -165,8 +221,9 @@ def main() -> None:
     tiles = cached_tiles(tiles_for_boundary(boundary), args.year, args.skip_missing)
     tiles = spread_tiles(tiles, args.max_tiles)
     sums = np.zeros((grid.height * grid.width, k))
+    squares = np.zeros_like(sums)
     counts = np.zeros(grid.height * grid.width, np.int64)
-    logger.info("Per-cell sums: %.2f GB", sums.nbytes / 1e9)
+    logger.info("Per-cell sums and sums of squares: %.2f GB", 2 * sums.nbytes / 1e9)
 
     basis_id = hashlib.sha1(mean.tobytes() + components.tobytes()).hexdigest()[:16]
     checkpoint = Checkpoint(
@@ -183,6 +240,7 @@ def main() -> None:
             "grid": f"{grid.width}x{grid.height}",
             "max_scale": repr(args.max_scale),
             "tiles": tiles_id(tiles),
+            "statistics": "mean,std",
         },
         args.checkpoint_minutes,
         args.restart,
@@ -192,14 +250,21 @@ def main() -> None:
     state = checkpoint.load()
     if state is not None:
         arrays, done = state
-        sums, counts = arrays["sums"], arrays["counts"]
+        sums, squares = arrays["sums"], arrays["squares"]
+        counts = arrays["counts"]
         n_corrupt = int(arrays["n_corrupt"])
     todo = [t for t in tiles if t.name not in done]
     logger.info("%d of %d tile(s) to process", len(todo), len(tiles))
 
     def save() -> None:
         checkpoint.save(
-            done, {"sums": sums, "counts": counts, "n_corrupt": np.array(n_corrupt)}
+            done,
+            {
+                "sums": sums,
+                "squares": squares,
+                "counts": counts,
+                "n_corrupt": np.array(n_corrupt),
+            },
         )
 
     start = last_log = time.monotonic()
@@ -213,7 +278,7 @@ def main() -> None:
         n_corrupt += corrupt
         for x, gx, gy in iter_pixels(data, mask, coords=True):
             assert gx is not None and gy is not None
-            accumulate(sums, counts, grid, (x - mean) @ components, gx, gy)
+            accumulate(sums, squares, counts, grid, (x - mean) @ components, gx, gy)
         done.add(tile.name)
         now = time.monotonic()
         if now - last_log >= LOG_INTERVAL or i == len(todo):
@@ -230,28 +295,22 @@ def main() -> None:
         out_shape=(grid.height, grid.width),
         transform=grid.transform,
     ).ravel()
+    # Population standard deviation (ddof = 0) from E[x^2] - E[x]^2. The
+    # scores are centred on the basis mean, so float64 keeps it accurate.
+    # Computed in place: Norway with k = 128 has 1.8 GB per (cells, k) array.
     empty = (counts == 0) | outside
+    n = counts[:, None].astype(np.float64)
     with np.errstate(invalid="ignore", divide="ignore"):
-        pcs = (sums / counts[:, None]).astype(np.float32)
-    pcs[empty] = np.nan
-    cube = pcs.T.reshape(k, grid.height, grid.width)
-
-    profile = geotiff_profile(
-        GRID_CRS, grid.transform, grid.width, grid.height, "float32", np.nan
-    )
-    ratio = basis.explained_variance_ratio
-    with rasterio.open(pca_path, "w", **{**profile, "count": k}) as dst:
-        dst.write(cube)
-        dst.update_tags(
-            TESSERA_YEAR=str(args.year),
-            TESSERA_MODEL=basis.model,
-            PCA_FIT_AREA=basis.area,
-            PCA_FIT_PIXELS=str(basis.n_pixels),
-        )
-        for b in range(k):
-            dst.set_band_description(b + 1, f"PC{b + 1}")
-            dst.update_tags(b + 1, EXPLAINED_VARIANCE_RATIO=f"{ratio[b]:.6g}")
-    logger.info("Wrote %s", pca_path)
+        mean = sums / n
+        mean[empty] = np.nan
+        write_components(pca_path.format("mean"), mean, "mean", grid, basis, args.year)
+        std = squares / n
+        std -= np.square(mean, out=mean)
+        del mean
+        np.sqrt(np.maximum(std, 0.0, out=std), out=std)
+    std[empty | (counts < 2)] = np.nan
+    write_components(pca_path.format("std"), std, "std", grid, basis, args.year)
+    del std
 
     nvalid = np.where(outside, -1, counts).astype(np.int32)
     profile = geotiff_profile(
