@@ -194,13 +194,13 @@ $ uv run evaporation.py --trondelag --var S
 
 TESSERA provides a 128-dimensional embedding per 10 m pixel and year. The covariates are its principal components, summarised (mean and standard deviation) on the 1 km grid. This takes three steps:
 
-1. `tessera_download.py` caches the tiles (0.25 x 0.125 degrees, still quantized, in their UTM zone) in `input/tessera/<year>/`. Already cached tiles are skipped, so rerun it to resume or retry.
+1. `tessera_download.py` caches the tiles (0.25 x 0.125 degrees, still quantized, in their UTM zone) in `input/tessera/<year>/`. Already cached tiles are skipped, so rerun it to resume or retry. It takes every tile within 15 km of the area boundary (`--buffer-km`), not just those the boundary touches; see [Download buffer](#download-buffer).
 2. `tessera_fit.py` fits a PCA on all 10 m pixels of the area. It streams the tiles one at a time and accumulates the pixel count, mean and centred scatter matrix, so memory stays small and the result equals PCA on all pixels at once. The basis is written to `work/tessera/pca_<area>_<year>.npz`.
 3. `tessera_project.py` projects each 10 m pixel onto the first k components and takes their mean and standard deviation per 1 km cell. The mean says what a cell is like on average, the standard deviation how mixed it is (e.g. half forest, half bog).
 
 Only pixels whose centre is inside the area are used, both for the fit and for the cell statistics. The sea is therefore left out (lakes are kept), and coastal cells summarise their land pixels only. Pixels with corrupt quantization scales (above 100) are dropped and counted in the log.
 
-For Trøndelag with 8 components (342 tiles, ~50 GB of cache), run
+For Trøndelag with 8 components (480 tiles with the buffer, ~70 GB of cache), run
 
 ```sh
 $ uv run tessera_download.py --trondelag
@@ -217,6 +217,21 @@ This generates, in `output/tessera_<area>/`,
 | `tessera_<year>_nvalid_<area>_1000m.tif` | Number of 10 m pixels per cell (~10,000 on land) |
 
 The year defaults to 2024 (`--year`). To use a basis fitted on another area, e.g. the Norway basis for Trøndelag, add `--basis work/tessera/pca_norway_2024.npz` to `tessera_project.py`.
+
+### Download buffer
+
+The download takes more tiles than the fit and projection use, so the cache also serves biodiv-gfm. biodiv-gfm aggregates onto the 1 km SDM grid (`reference/allspeciesstats_vascularPlantsfinal.tiff`, same grid as ours), whose coastal and border cells reach past the county polygons. The polygons (`Fylker-M`, medium resolution) also leave out small islands and skerries that have SDM cells. Of the 2596 tiles the valid SDM cells touch, the plain boundary selection (2535 tiles) misses 69:
+
+| Buffer | Tiles | SDM tiles missed |
+| ---- | ---- | ---- |
+| 0 km | 2535 | 69 |
+| 1 km | 2585 | 28 |
+| 2 km | 2635 | 19 |
+| 5 km | 2755 | 9 |
+| 10 km | 2933 | 4 |
+| 15 km | 3119 | 0 |
+
+The farthest needed tile is 14.7 km from the polygon, so the default is 15 km (23% more tiles than without buffer). The fit and projection are unchanged: they still read only the tiles the boundary touches and use only the pixels inside it.
 
 ### Which TESSERA release
 
@@ -250,7 +265,7 @@ Results (CSVs and `validation.png`) go to `work/tessera/validation/<area>_<year>
 
 ### Running on Slurm
 
-Mainland Norway (2,535 tiles, ~350 GB of cache) is meant for a Slurm cluster. The scripts in `slurm/` assume the repository is at `~/src/biodiv-data` and keep data on `/data` and `/yolo` (see `slurm/env.sh`). Once, on the login node:
+Mainland Norway (3,119 tiles with the buffer, ~430 GB of cache) is meant for a Slurm cluster. The scripts in `slurm/` assume the repository is at `~/src/biodiv-data` and keep data on `/data` and `/yolo` (see `slurm/env.sh`). Once, on the login node:
 
 ```sh
 $ bash slurm/setup.sh
