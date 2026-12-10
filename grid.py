@@ -12,16 +12,21 @@ own CRS and pixel grid without any resampling.
 import argparse
 import logging
 import math
+import os
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import geopandas as gpd
 import numpy as np
 import rasterio
+import rasterio.shutil
 from affine import Affine
 from rasterio.enums import Resampling
 from rasterio.features import geometry_mask
-from rasterio.io import DatasetReader
+from rasterio.io import DatasetReader, DatasetWriter
 from rasterio.vrt import WarpedVRT
 from rasterio.windows import Window, from_bounds
 
@@ -34,6 +39,18 @@ RESOLUTIONS = (10, 100, 1000)  # metres
 DEFAULT_RESOLUTION = 1000
 BLOCK_SIZE = 4096  # output pixels per side processed at a time
 LOG_INTERVAL = 30.0  # seconds between progress messages
+# Outputs are Cloud Optimized GeoTIFFs (GDAL COG driver): tiled, with internal
+# overviews (average resampling, down to one block) and band statistics, laid
+# out so a client can read parts of them over HTTP (S3, STAC).
+COG_OPTIONS = {
+    "COMPRESS": "DEFLATE",
+    "PREDICTOR": "YES",  # 2 for integers, 3 for floats
+    "BLOCKSIZE": 512,
+    "INTERLEAVE": "BAND",
+    "OVERVIEW_RESAMPLING": "AVERAGE",
+    "STATISTICS": "YES",
+    "BIGTIFF": "IF_SAFER",
+}
 
 
 @dataclass(frozen=True)
@@ -161,7 +178,8 @@ def geotiff_profile(
     Returns
     -------
     dict
-        Keyword arguments for ``rasterio.open(..., "w")``.
+        Keyword arguments for ``rasterio.open(..., "w")`` or
+        :func:`open_output`.
     """
     return {
         "driver": "GTiff",
@@ -183,6 +201,64 @@ def geotiff_profile(
         "predictor": 3 if np.dtype(dtype).kind == "f" else 2,
         "BIGTIFF": "IF_SAFER",
     }
+
+
+@contextmanager
+def open_output(path: str, profile: dict[str, object]) -> Iterator[DatasetWriter]:
+    """Open an output for writing; it becomes a Cloud Optimized GeoTIFF on close.
+
+    The data goes to a temporary GeoTIFF next to ``path`` (written with
+    ``profile``, e.g. from :func:`geotiff_profile`), which is then copied
+    with the COG driver (``COG_OPTIONS``) and renamed to ``path``. Tags and
+    band descriptions are kept. A killed job therefore never leaves a partial
+    file at ``path``. Converting a large output (10 m) can take minutes; the
+    elapsed time is logged meanwhile.
+
+    Parameters
+    ----------
+    path : str
+        Final output path.
+    profile : dict
+        Keyword arguments for ``rasterio.open(..., "w")``.
+
+    Yields
+    ------
+    rasterio.io.DatasetWriter
+        The temporary dataset to write to.
+    """
+    base = os.path.splitext(path)[0]
+    tmp, tmp_cog = f"{base}.tmp.tif", f"{base}.cog.tmp.tif"
+    try:
+        with rasterio.open(tmp, "w", **profile) as dst:
+            yield dst
+        _copy_cog(tmp, tmp_cog)
+        os.replace(tmp_cog, path)
+    finally:
+        for f in (tmp, tmp_cog):
+            if os.path.exists(f):
+                os.remove(f)
+
+
+def _copy_cog(src: str, dst: str) -> None:
+    """Copy a GeoTIFF to a COG, logging the elapsed time while it runs."""
+    start = time.monotonic()
+    done = threading.Event()
+
+    def report() -> None:
+        while not done.wait(LOG_INTERVAL):
+            logger.info(
+                "Converting to COG: elapsed %s (no estimate of the remaining time)",
+                format_duration(time.monotonic() - start),
+            )
+
+    reporter = threading.Thread(target=report, daemon=True)
+    reporter.start()
+    try:
+        rasterio.shutil.copy(src, dst, driver="COG", **COG_OPTIONS)
+    finally:
+        done.set()
+        reporter.join()
+    logger.info("Converted to COG in %s", format_duration(time.monotonic() - start))
 
 
 def _copy_masked_blocks(
@@ -305,7 +381,7 @@ def warp_to_grid(
             src_nodata=nodata,
             nodata=nodata,
         ) as vrt,
-        rasterio.open(out_path, "w", **profile) as dst,
+        open_output(out_path, profile) as dst,
     ):
         geoms = list(boundary_wgs84.to_crs(GRID_CRS).geometry)
         _copy_masked_blocks(vrt, dst, geoms)
@@ -357,7 +433,7 @@ def clip_native(
     profile = geotiff_profile(
         src.crs, transform, width, height, src.dtypes[0], src.nodata
     )
-    with rasterio.open(out_path, "w", **profile) as dst:
+    with open_output(out_path, profile) as dst:
         _copy_masked_blocks(
             src, dst, list(boundary.geometry), offset=(col, row), boundless=True
         )
