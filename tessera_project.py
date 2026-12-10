@@ -43,11 +43,10 @@ import os
 import time
 
 import numpy as np
-import rasterio
 from rasterio.features import geometry_mask
 
 from boundary import add_area_argument, get_boundary
-from grid import GRID_CRS, Grid, geotiff_profile, make_grid
+from grid import GRID_CRS, Grid, geotiff_profile, make_grid, open_output
 from paths import output_dir, work_dir
 from progress import log_progress
 from tessera import (
@@ -144,7 +143,7 @@ def write_components(
         GRID_CRS, grid.transform, grid.width, grid.height, "float32", np.nan
     )
     ratio = basis.explained_variance_ratio
-    with rasterio.open(path, "w", **{**profile, "count": k}) as dst:
+    with open_output(path, {**profile, "count": k}) as dst:
         dst.write(cube)
         dst.update_tags(
             STATISTIC=statistic,
@@ -316,7 +315,7 @@ def main() -> None:
     profile = geotiff_profile(
         GRID_CRS, grid.transform, grid.width, grid.height, "int32", -1
     )
-    with rasterio.open(nvalid_path, "w", **profile) as dst:
+    with open_output(nvalid_path, profile) as dst:
         dst.write(nvalid.reshape(1, grid.height, grid.width))
         dst.set_band_description(1, "used 10 m pixels")
     logger.info("Wrote %s", nvalid_path)
