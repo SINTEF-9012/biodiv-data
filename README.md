@@ -27,6 +27,14 @@ Native files differ between datasets and can't be stacked without reprojecting. 
 
 The resolution appears in file names, shown as `<res>` below (`1000m`, `100m`, `10m`, or `native`).
 
+All outputs are Cloud Optimized GeoTIFFs (COGs), ready to serve from S3 or a STAC catalogue:
+- 512 x 512 tiles, deflate-compressed
+- one band per tile (band interleave), so reading one band of a multi-band file is fast
+- internal overviews (average resampling)
+- band statistics, used by QGIS and STAC
+
+Each file is written to a temporary GeoTIFF first and converted when done, so a killed job leaves no partial output. The conversion adds about 20% to the file size. For 10 m outputs it takes minutes (about 3 minutes for canopy in Trøndelag).
+
 ## Directory layout
 
 Run all commands from the root of this repository. Data lives in three folders (all ignored by git; see `paths.py`):
