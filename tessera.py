@@ -53,6 +53,11 @@ DLAT = 0.125
 MAX_SCALE = 100.0
 STRIP_ROWS = 256  # rows dequantized at a time
 CHECKPOINT_MINUTES = 10.0  # default minutes between checkpoints
+# Downloads take every tile within this distance of the area boundary. The
+# county polygons leave out small islands and skerries; with 15 km the cache
+# holds every tile that a cell of the 1 km SDM grid touches (the farthest is
+# 14.7 km from the polygon).
+DOWNLOAD_BUFFER_KM = 15.0
 
 
 @dataclass(frozen=True)
@@ -313,19 +318,27 @@ class Checkpoint:
             logger.info("Removed checkpoint %s", self.path)
 
 
-def tiles_for_boundary(boundary_wgs84: gpd.GeoDataFrame) -> list[Tile]:
-    """List the tiles that intersect the boundary.
+def tiles_for_boundary(
+    boundary_wgs84: gpd.GeoDataFrame, buffer_km: float = 0.0
+) -> list[Tile]:
+    """List the tiles that intersect the boundary, optionally widened.
 
     Parameters
     ----------
     boundary_wgs84 : geopandas.GeoDataFrame
         Area boundary in EPSG:4326.
+    buffer_km : float, optional
+        Widen the boundary by this distance (in ``GRID_CRS``) first.
 
     Returns
     -------
     list of Tile
         Sorted south to north, then west to east.
     """
+    if buffer_km > 0:
+        boundary_wgs84 = (
+            boundary_wgs84.to_crs(GRID_CRS).buffer(buffer_km * 1000).to_crs("EPSG:4326")
+        )
     geom = boundary_wgs84.geometry.iloc[0]
     minx, miny, maxx, maxy = geom.bounds
     tiles = []
@@ -334,7 +347,13 @@ def tiles_for_boundary(boundary_wgs84: gpd.GeoDataFrame) -> list[Tile]:
             tile = Tile(i, j)
             if geom.intersects(box(*tile.bbox)):
                 tiles.append(tile)
-    logger.info("%d tile(s) of %g x %g degrees cover the area", len(tiles), DLON, DLAT)
+    logger.info(
+        "%d tile(s) of %g x %g degrees cover the area (buffer %g km)",
+        len(tiles),
+        DLON,
+        DLAT,
+        buffer_km,
+    )
     return tiles
 
 

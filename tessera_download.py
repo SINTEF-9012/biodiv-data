@@ -2,6 +2,10 @@
 """
 Download TESSERA embeddings covering an area into input/tessera/<year>/.
 
+Tiles within --buffer-km of the area boundary are included, so cells on the
+coast and the border (and small islands the boundary leaves out) are covered.
+The fit and projection still use only the pixels inside the boundary.
+
 Each tile (0.25 x 0.125 degrees) is read from the public TESSERA zarr store
 and written, still quantized and in its UTM zone, as two GeoTIFFs (see
 tessera.py). Tiles already in the cache are skipped, so an interrupted run
@@ -27,6 +31,7 @@ import rasterio
 from boundary import add_area_argument, get_boundary
 from progress import log_progress
 from tessera import (
+    DOWNLOAD_BUFFER_KM,
     N_BANDS,
     STORE_URL,
     Tile,
@@ -133,6 +138,13 @@ def main() -> None:
         "(default: 0/1, all tiles)",
     )
     parser.add_argument(
+        "--buffer-km",
+        type=float,
+        default=DOWNLOAD_BUFFER_KM,
+        help="Also download tiles within this distance of the boundary "
+        "(default: %(default)s)",
+    )
+    parser.add_argument(
         "--max-tiles",
         type=int,
         default=None,
@@ -147,7 +159,8 @@ def main() -> None:
     from geotessera import GeoTesseraZarr  # slow import; after argument checks
 
     shard, n_shards = args.shard
-    tiles = tiles_for_boundary(get_boundary(args.area))[shard::n_shards]
+    tiles = tiles_for_boundary(get_boundary(args.area), args.buffer_km)
+    tiles = tiles[shard::n_shards]
     todo = [t for t in tiles if not is_cached(t, args.year)]
     logger.info(
         "Shard %d/%d: %d tile(s), %d already cached, %d to download",
