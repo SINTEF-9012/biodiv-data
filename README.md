@@ -184,13 +184,13 @@ $ uv run evaporation.py --trondelag --var S
 
 ## TESSERA Earth Embeddings
 
-TESSERA provides a 128-dimensional embedding per 10 m pixel and year. The covariates are its principal components, averaged on the 1 km grid. This takes three steps:
+TESSERA provides a 128-dimensional embedding per 10 m pixel and year. The covariates are its principal components, summarised (mean and standard deviation) on the 1 km grid. This takes three steps:
 
 1. `tessera_download.py` caches the tiles (0.25 x 0.125 degrees, still quantized, in their UTM zone) in `input/tessera/<year>/`. Already cached tiles are skipped, so rerun it to resume or retry.
 2. `tessera_fit.py` fits a PCA on all 10 m pixels of the area. It streams the tiles one at a time and accumulates the pixel count, mean and centred scatter matrix, so memory stays small and the result equals PCA on all pixels at once. The basis is written to `work/tessera/pca_<area>_<year>.npz`.
-3. `tessera_project.py` projects each 10 m pixel onto the first k components and averages them per 1 km cell.
+3. `tessera_project.py` projects each 10 m pixel onto the first k components and takes their mean and standard deviation per 1 km cell. The mean says what a cell is like on average, the standard deviation how mixed it is (e.g. half forest, half bog).
 
-Only pixels whose centre is inside the area are used, both for the fit and for the cell averages. The sea is therefore left out (lakes are kept), and coastal cells average their land pixels only. Pixels with corrupt quantization scales (above 100) are dropped and counted in the log.
+Only pixels whose centre is inside the area are used, both for the fit and for the cell statistics. The sea is therefore left out (lakes are kept), and coastal cells summarise their land pixels only. Pixels with corrupt quantization scales (above 100) are dropped and counted in the log.
 
 For Trøndelag with 8 components (342 tiles, ~50 GB of cache), run
 
@@ -204,7 +204,8 @@ This generates, in `output/tessera_<area>/`,
 
 | File | Content |
 | ---- | ---- |
-| `tessera_<year>_pca<k>_fit-<fit area>_<area>_1000m.tif` | k bands, PC1 first; each band carries its explained variance ratio |
+| `tessera_<year>_pca<k>_mean_fit-<fit area>_<area>_1000m.tif` | Mean of each component per cell; k bands, PC1 first, each with its explained variance ratio |
+| `tessera_<year>_pca<k>_std_fit-<fit area>_<area>_1000m.tif` | Standard deviation (population, ddof = 0) of each component per cell; same bands. Noisy where few pixels; NaN with fewer than 2 |
 | `tessera_<year>_nvalid_<area>_1000m.tif` | Number of 10 m pixels per cell (~10,000 on land) |
 
 The year defaults to 2024 (`--year`). To use a basis fitted on another area, e.g. the Norway basis for Trøndelag, add `--basis work/tessera/pca_norway_2024.npz` to `tessera_project.py`.
